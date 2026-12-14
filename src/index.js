@@ -46,6 +46,14 @@ function asInt(value, fallback = null) {
   return Number.isFinite(n) ? Math.trunc(n) : fallback;
 }
 
+// Nullable integer: unlike asInt, an explicit null/undefined stays null, so a
+// never-heard field is stored as NULL rather than silently becoming 0.
+function asIntOrNull(value) {
+  if (value === null || value === undefined) return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.trunc(n) : null;
+}
+
 async function ingest(request, env, cors) {
   if (!authorised(request, env)) return json({ error: "unauthorised" }, 401, cors);
 
@@ -151,11 +159,11 @@ async function heartbeat(request, env, cors) {
          VALUES (?,?,?,?,?,?)`
       ).bind(
         received_at,
-        asInt(row.last_packet_age_s),
-        asInt(row.packets_since_last),
-        asInt(row.last_rssi),
-        asInt(row.last_snr),
-        asInt(row.uptime_s)
+        asIntOrNull(row.last_packet_age_s),
+        asInt(row.packets_since_last, 0),
+        asIntOrNull(row.last_rssi),
+        asIntOrNull(row.last_snr),
+        asInt(row.uptime_s, 0)
       )
     );
   }
