@@ -12,6 +12,7 @@ export default {
 
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     if (url.pathname === "/ingest" && request.method === "POST") return await ingest(request, env, cors);
+    if (url.pathname === "/heartbeat" && request.method === "POST") return await heartbeat(request, env, cors);
     if (url.pathname === "/latest" && request.method === "GET") return await latest(env, cors);
     if (url.pathname === "/readings" && request.method === "GET") return await readings(url, env, cors);
     return json({ error: "not found" }, 404, cors);
@@ -115,6 +116,52 @@ async function ingest(request, env, cors) {
   const accepted = results.reduce((sum, r) => sum + (r.meta?.changes ?? 0), 0);
 
   if (newest) await env.LATEST.put("latest", JSON.stringify(newest));
+
+  return json({ received: incoming.length, accepted }, 200, cors);
+}
+
+async function heartbeat(request, env, cors) {
+  if (!authorised(request, env)) return json({ error: "unauthorised" }, 401, cors);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: "body is not valid JSON" }, 400, cors);
+  }
+
+  const incoming = Array.isArray(body) ? body : [body];
+  if (incoming.length === 0 || incoming.length > 500) {
+    return json({ error: "send between 1 and 500 rows" }, 400, cors);
+  }
+
+  const statements = [];
+
+  for (const row of incoming) {
+    // The receiver stamps its own clock; a missing stamp falls back to now.
+    const received_at =
+      typeof row.received_at === "string" && row.received_at.length >= 19
+        ? row.received_at
+        : new Date().toISOString();
+
+    statements.push(
+      env.DB.prepare(
+        `INSERT OR IGNORE INTO heartbeats
+           (received_at, last_packet_age_s, packets_since_last, last_rssi, last_snr, uptime_s)
+         VALUES (?,?,?,?,?,?)`
+      ).bind(
+        received_at,
+        asInt(row.last_packet_age_s),
+        asInt(row.packets_since_last),
+        asInt(row.last_rssi),
+        asInt(row.last_snr),
+        asInt(row.uptime_s)
+      )
+    );
+  }
+
+  const results = await env.DB.batch(statements);
+  const accepted = results.reduce((sum, r) => sum + (r.meta?.changes ?? 0), 0);
 
   return json({ received: incoming.length, accepted }, 200, cors);
 }
