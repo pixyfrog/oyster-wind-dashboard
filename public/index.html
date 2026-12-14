@@ -22,6 +22,8 @@
   .banner { margin-top:1.5rem; padding:.7rem 1rem; border-radius:.6rem; font-weight:600; display:none; }
   .banner.stale { display:block; background:#3a2a12; color:var(--warn); }
   .banner.offline { display:block; background:#3a1414; color:var(--bad); }
+  .receiver { margin-top:1rem; font-size:.95rem; color:var(--dim); }
+  .receiver.down { color:var(--bad); font-weight:600; }
   .foot { margin-top:1.5rem; font-size:.85rem; color:var(--dim); }
 </style>
 </head>
@@ -43,6 +45,7 @@
   </dl>
 
   <div id="flags" class="flags">&nbsp;</div>
+  <div id="receiver" class="receiver">&nbsp;</div>
   <div id="updated" class="foot">&nbsp;</div>
 </div>
 
@@ -51,6 +54,7 @@
 const API = "";
 const POLL_MS = 30000;
 const MS_TO_KN = 1.943844;
+const HEARTBEAT_INTERVAL_S = 600; // must match the receiver's heartbeat interval
 
 const $ = (id) => document.getElementById(id);
 const kn = (tenths) => (tenths / 10 * MS_TO_KN).toFixed(1);
@@ -62,7 +66,47 @@ function showBanner(kind, text) {
   b.textContent = text || "";
 }
 
+function ago(sec) {
+  if (sec < 90) return Math.round(sec) + " s ago";
+  if (sec < 5400) return Math.round(sec / 60) + " min ago";
+  return Math.round(sec / 3600) + " h ago";
+}
+
+// One line for the receiver itself, judged against the server's clock. A
+// heartbeat older than three intervals means the receiver is down.
+function renderReceiver(data) {
+  const el = $("receiver");
+  const hb = data.heartbeat;
+
+  if (!hb) {
+    el.className = "receiver down";
+    el.textContent = "receiver: no heartbeat yet";
+    return;
+  }
+
+  const hbAge = (Date.parse(data.now) - Date.parse(hb.received_at)) / 1000;
+  const down = hbAge > 3 * HEARTBEAT_INTERVAL_S;
+
+  if (down) {
+    el.className = "receiver down";
+    el.textContent = "receiver down · last heartbeat " + ago(hbAge);
+    return;
+  }
+
+  // last_packet_age_s is the age at heartbeat time; add how long ago the
+  // heartbeat itself arrived to get the packet's current age.
+  const packet =
+    hb.last_packet_age_s === null
+      ? "last island packet: never heard"
+      : "last island packet " + ago(hb.last_packet_age_s + Math.max(0, hbAge));
+
+  el.className = "receiver";
+  el.textContent = "receiver alive · " + packet;
+}
+
 function render(data) {
+  renderReceiver(data);
+
   const p = data.latest;
 
   if (!p) {

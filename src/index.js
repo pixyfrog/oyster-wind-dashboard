@@ -176,8 +176,26 @@ async function heartbeat(request, env, cors) {
 
 async function latest(env, cors) {
   const stored = await env.LATEST.get("latest");
+
+  let heartbeat = null;
+  try {
+    heartbeat = await env.DB
+      .prepare(
+        `SELECT received_at, last_packet_age_s, packets_since_last, last_rssi, last_snr, uptime_s
+           FROM heartbeats ORDER BY received_at DESC LIMIT 1`
+      )
+      .first();
+  } catch {
+    // The heartbeats table may be missing; the reading must still render.
+    heartbeat = null;
+  }
+
   return new Response(
-    JSON.stringify({ now: new Date().toISOString(), latest: stored ? JSON.parse(stored) : null }),
+    JSON.stringify({
+      now: new Date().toISOString(),
+      latest: stored ? JSON.parse(stored) : null,
+      heartbeat: heartbeat ?? null,
+    }),
     { headers: { "content-type": "application/json", "cache-control": "no-store", ...cors } }
   );
 }
