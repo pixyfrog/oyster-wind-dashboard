@@ -1,7 +1,9 @@
 {
-  "name": "oyster-wind-station",
+  "name": "oyster-wind-dashboard",
   "main": "src/index.js",
   "compatibility_date": "2026-12-14",
+  "workers_dev": true,
+  "preview_urls": false,
   "d1_databases": [
     {
       "binding": "DB",
