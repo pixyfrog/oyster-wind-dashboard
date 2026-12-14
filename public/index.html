@@ -93,12 +93,20 @@ function renderReceiver(data) {
     return;
   }
 
-  // last_packet_age_s is the age at heartbeat time; add how long ago the
-  // heartbeat itself arrived to get the packet's current age.
+  // Prefer the latest reading's own stamp: it is refreshed by every packet,
+  // whereas the heartbeat's last_packet_age_s is only a 10-minute snapshot, so
+  // projecting it forward with hbAge overstates the gap between packets.
+  let packetAge = null;
+  if (data.latest && data.latest.received_at) {
+    packetAge = (Date.parse(data.now) - Date.parse(data.latest.received_at)) / 1000;
+  } else if (hb.last_packet_age_s !== null) {
+    packetAge = hb.last_packet_age_s + Math.max(0, hbAge);
+  }
+
   const packet =
-    hb.last_packet_age_s === null
+    packetAge === null
       ? "last island packet: never heard"
-      : "last island packet " + ago(hb.last_packet_age_s + Math.max(0, hbAge));
+      : "last island packet " + ago(Math.max(0, packetAge));
 
   el.className = "receiver";
   el.textContent = "receiver alive · " + packet;
