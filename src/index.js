@@ -46,16 +46,7 @@ function asInt(value, fallback = null) {
 }
 
 async function ingest(request, env, cors) {
-  if (!authorised(request, env)) {
-    // TEMPORARY DIAGNOSTIC — remove once the token works. Lengths only, never values.
-    const sent = (request.headers.get("authorization") || "").replace(/^Bearer /, "");
-    return json({
-      error: "unauthorised",
-      secret_configured: !!env.INGEST_TOKEN,
-      secret_length: env.INGEST_TOKEN ? env.INGEST_TOKEN.length : 0,
-      sent_length: sent.length,
-    }, 401, cors);
-  }
+  if (!authorised(request, env)) return json({ error: "unauthorised" }, 401, cors);
 
   let body;
   try {

@@ -4,6 +4,7 @@
   "compatibility_date": "2026-12-14",
   "workers_dev": true,
   "preview_urls": false,
+  "secrets": { "required": ["INGEST_TOKEN"] },
   "assets": { "directory": "./public" },
   "d1_databases": [
     {
