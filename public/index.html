@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oyster Island wind</title>
+<style>
+  :root { --bg:#0b1020; --fg:#e8ecf5; --dim:#8a93a8; --warn:#ffb020; --bad:#ff5c5c; }
+  body { margin:0; padding:2rem 1rem; background:var(--bg); color:var(--fg);
+         font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  .wrap { max-width:44rem; margin:0 auto; }
+  h1 { font-size:1.1rem; font-weight:600; letter-spacing:.02em; color:var(--dim); margin:0 0 1.5rem; }
+  .wind { font-size:4.5rem; font-weight:700; line-height:1; }
+  .wind span { font-size:1.4rem; font-weight:400; color:var(--dim); margin-left:.4rem; }
+  .sub { color:var(--dim); margin-top:.4rem; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(9rem,1fr)); gap:1rem; margin:2rem 0 1.5rem; }
+  .cell { background:#141a2e; border-radius:.6rem; padding:.8rem 1rem; }
+  .cell dt { font-size:.75rem; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); }
+  .cell dd { margin:.25rem 0 0; font-size:1.25rem; font-weight:600; }
+  .flags { font-size:.9rem; color:var(--dim); }
+  .flag-bad { color:var(--bad); font-weight:600; }
+  .banner { margin-top:1.5rem; padding:.7rem 1rem; border-radius:.6rem; font-weight:600; display:none; }
+  .banner.stale { display:block; background:#3a2a12; color:var(--warn); }
+  .banner.offline { display:block; background:#3a1414; color:var(--bad); }
+  .foot { margin-top:1.5rem; font-size:.85rem; color:var(--dim); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>OYSTER ISLAND — WIND</h1>
+
+  <div id="wind" class="wind">--<span>kn</span></div>
+  <div id="ms" class="sub">&nbsp;</div>
+  <div id="banner" class="banner"></div>
+
+  <dl class="grid">
+    <div class="cell"><dt>Gust</dt><dd id="gust">--</dd></div>
+    <div class="cell"><dt>Lull</dt><dd id="lull">--</dd></div>
+    <div class="cell"><dt>Window</dt><dd id="window">--</dd></div>
+    <div class="cell"><dt>Battery</dt><dd id="batt">--</dd></div>
+    <div class="cell"><dt>Packet</dt><dd id="seq">--</dd></div>
+    <div class="cell"><dt>Signal</dt><dd id="rssi">--</dd></div>
+  </dl>
+
+  <div id="flags" class="flags">&nbsp;</div>
+  <div id="updated" class="foot">&nbsp;</div>
+</div>
+
+<script>
+// Same origin as the Worker, so no address is needed here.
+const API = "";
+const POLL_MS = 30000;
+const MS_TO_KN = 1.943844;
+
+const $ = (id) => document.getElementById(id);
+const kn = (tenths) => (tenths / 10 * MS_TO_KN).toFixed(1);
+const ms = (tenths) => (tenths / 10).toFixed(1);
+
+function showBanner(kind, text) {
+  const b = $("banner");
+  b.className = kind ? "banner " + kind : "banner";
+  b.textContent = text || "";
+}
+
+function render(data) {
+  const p = data.latest;
+
+  if (!p) {
+    $("wind").innerHTML = '--<span>kn</span>';
+    $("ms").textContent = "";
+    ["gust","lull","window","batt","seq","rssi"].forEach((k) => ($(k).textContent = "--"));
+    $("flags").innerHTML = "&nbsp;";
+    showBanner("offline", "No reading has ever been received.");
+    $("updated").textContent = "";
+    return;
+  }
+
+  $("wind").innerHTML = kn(p.wind_avg) + '<span>kn</span>';
+  $("ms").textContent = p.wind_avg === null ? "" : ms(p.wind_avg) + " m/s";
+  $("gust").textContent = p.wind_gust === null ? "--" : kn(p.wind_gust) + " kn";
+  $("lull").textContent = p.wind_lull === null ? "--" : kn(p.wind_lull) + " kn";
+  $("window").textContent = p.window_s + " s / " + p.n_sub;
+  // 0 mV with batt_low clear means "not measured" by design, not a flat cell.
+  $("batt").textContent = p.batt_mv ? (p.batt_mv / 1000).toFixed(2) + " V" : "n/a";
+  $("seq").textContent = p.seq;
+  $("rssi").textContent = p.rssi === null ? "--" : p.rssi + " dBm";
+
+  const f = p.flags || 0;
+  const bits = [
+    ["sensor_ok",        !!(f & 1), true ],
+    ["batt_low",         !!(f & 2), false],
+    ["window_truncated", !!(f & 4), false],
+  ];
+  $("flags").innerHTML = bits
+    .map(([name, set, wantSet]) => {
+      const bad = wantSet ? !set : set;
+      return name + '=<span class="' + (bad ? "flag-bad" : "") + '">' + set + "</span>";
+    })
+    .join(" &nbsp; ");
+
+  // Age is measured against the server's clock, not the visitor's.
+  const age = (Date.parse(data.now) - Date.parse(p.received_at)) / 1000;
+  const staleAfter = Math.max(3 * (p.window_s || 600), 300);
+
+  if (age > staleAfter * 3) {
+    showBanner("offline", "Station offline — last reading " + Math.round(age / 60) + " min ago.");
+  } else if (age > staleAfter) {
+    showBanner("stale", "Reading is late — last update " + Math.round(age / 60) + " min ago.");
+  } else {
+    showBanner(null, "");
+  }
+
+  $("updated").textContent =
+    "Updated " + Math.round(age) + " s ago · received " + p.received_at.replace("T", " ").slice(0, 19) + " UTC";
+}
+
+async function tick() {
+  try {
+    const res = await fetch(API + "/latest", { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    render(await res.json());
+  } catch (err) {
+    showBanner("offline", "Cannot reach the server: " + err.message);
+  }
+}
+
+tick();
+setInterval(tick, POLL_MS);
+</script>
+</body>
+</html>
