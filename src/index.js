@@ -1,0 +1,146 @@
+// Oyster Wind Station — cloud ingest + read API
+// Bindings required: DB (D1), LATEST (KV), INGEST_TOKEN (secret)
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const cors = {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Headers": "authorization,content-type",
+      "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+    };
+
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+    if (url.pathname === "/ingest" && request.method === "POST") return await ingest(request, env, cors);
+    if (url.pathname === "/latest" && request.method === "GET") return await latest(env, cors);
+    if (url.pathname === "/readings" && request.method === "GET") return await readings(url, env, cors);
+    return json({ error: "not found" }, 404, cors);
+  },
+};
+
+function json(data, status = 200, extra = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json", ...extra },
+  });
+}
+
+// Constant-time compare, so a wrong token cannot be probed byte by byte.
+function authorised(request, env) {
+  if (!env.INGEST_TOKEN) return false;
+  const header = request.headers.get("authorization") || "";
+  const token = header.startsWith("Bearer ")
+    ? header.slice(7)
+    : request.headers.get("x-ingest-token") || "";
+  if (token.length !== env.INGEST_TOKEN.length) return false;
+  let diff = 0;
+  for (let i = 0; i < token.length; i++) {
+    diff |= token.charCodeAt(i) ^ env.INGEST_TOKEN.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function asInt(value, fallback = null) {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.trunc(n) : fallback;
+}
+
+async function ingest(request, env, cors) {
+  if (!authorised(request, env)) {
+    // TEMPORARY DIAGNOSTIC — remove once the token works. Lengths only, never values.
+    const sent = (request.headers.get("authorization") || "").replace(/^Bearer /, "");
+    return json({
+      error: "unauthorised",
+      secret_configured: !!env.INGEST_TOKEN,
+      secret_length: env.INGEST_TOKEN ? env.INGEST_TOKEN.length : 0,
+      sent_length: sent.length,
+    }, 401, cors);
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: "body is not valid JSON" }, 400, cors);
+  }
+
+  const incoming = Array.isArray(body) ? body : [body];
+  if (incoming.length === 0 || incoming.length > 500) {
+    return json({ error: "send between 1 and 500 rows" }, 400, cors);
+  }
+
+  const statements = [];
+  let newest = null;
+
+  for (const row of incoming) {
+    const node_id = asInt(row.node_id);
+    const seq = asInt(row.seq);
+    if (node_id === null || seq === null) continue;
+
+    // The emitter has no clock, so the receiver stamps the row.
+    const received_at =
+      typeof row.received_at === "string" && row.received_at.length >= 19
+        ? row.received_at
+        : new Date().toISOString();
+
+    const clean = {
+      node_id, seq, received_at,
+      window_s: asInt(row.window_s, 0),
+      n_sub: asInt(row.n_sub, 0),
+      wind_avg: asInt(row.wind_avg),
+      wind_gust: asInt(row.wind_gust),
+      wind_lull: asInt(row.wind_lull),
+      batt_mv: asInt(row.batt_mv),
+      flags: asInt(row.flags, 0),
+      rssi: asInt(row.rssi),
+      snr: asInt(row.snr),
+    };
+
+    statements.push(
+      env.DB.prepare(
+        `INSERT OR IGNORE INTO readings
+           (node_id, seq, received_at, window_s, n_sub,
+            wind_avg, wind_gust, wind_lull, batt_mv, flags, rssi, snr)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
+      ).bind(
+        clean.node_id, clean.seq, clean.received_at, clean.window_s, clean.n_sub,
+        clean.wind_avg, clean.wind_gust, clean.wind_lull, clean.batt_mv,
+        clean.flags, clean.rssi, clean.snr
+      )
+    );
+
+    if (
+      !newest ||
+      clean.received_at > newest.received_at ||
+      (clean.received_at === newest.received_at && clean.seq > newest.seq)
+    ) {
+      newest = clean;
+    }
+  }
+
+  if (statements.length === 0) return json({ error: "no usable rows" }, 400, cors);
+
+  const results = await env.DB.batch(statements);
+  const accepted = results.reduce((sum, r) => sum + (r.meta?.changes ?? 0), 0);
+
+  if (newest) await env.LATEST.put("latest", JSON.stringify(newest));
+
+  return json({ received: incoming.length, accepted }, 200, cors);
+}
+
+async function latest(env, cors) {
+  const stored = await env.LATEST.get("latest");
+  return new Response(
+    JSON.stringify({ now: new Date().toISOString(), latest: stored ? JSON.parse(stored) : null }),
+    { headers: { "content-type": "application/json", "cache-control": "no-store", ...cors } }
+  );
+}
+
+async function readings(url, env, cors) {
+  const limit = Math.min(Math.max(asInt(url.searchParams.get("limit"), 100), 1), 500);
+  const { results } = await env.DB
+    .prepare(`SELECT * FROM readings ORDER BY received_at DESC, seq DESC LIMIT ?`)
+    .bind(limit)
+    .all();
+  return json({ count: results.length, readings: results }, 200, cors);
+}

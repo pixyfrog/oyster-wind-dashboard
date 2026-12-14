@@ -1,0 +1,18 @@
+{
+  "name": "oyster-wind-station",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-14",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "oyster-wind",
+      "database_id": "997873cf-adce-4c9e-92b5-e380f1e46e88"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "LATEST",
+      "id": "8e8a38bf3ed543bbabbe5985d85decf0"
+    }
+  ]
+}
