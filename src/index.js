@@ -77,14 +77,24 @@ async function ingest(request, env, cors) {
     const seq = asInt(row.seq);
     if (node_id === null || seq === null) continue;
 
-    // The emitter has no clock, so the receiver stamps the row.
+    // The emitter has no clock, so the receiver stamps the row. It sends both the
+    // ISO string (display) and the epoch seconds (the identity key below).
     const received_at =
       typeof row.received_at === "string" && row.received_at.length >= 19
         ? row.received_at
         : new Date().toISOString();
+    const received_ts =
+      asInt(row.received_ts) ?? Math.floor(Date.parse(received_at) / 1000);
+    // Server clock: when it runs well ahead of received_ts, the Pi was offline and
+    // this is a backlog drain, which is the evidence a soak wants.
+    const ingested_at = new Date().toISOString();
+    const calib_tag =
+      typeof row.calib_tag === "string" && row.calib_tag.length
+        ? row.calib_tag
+        : null;
 
     const clean = {
-      node_id, seq, received_at,
+      node_id, seq, received_ts, received_at, ingested_at, calib_tag,
       window_s: asInt(row.window_s, 0),
       n_sub: asInt(row.n_sub, 0),
       wind_avg: asInt(row.wind_avg),
@@ -96,23 +106,26 @@ async function ingest(request, env, cors) {
       snr: asInt(row.snr),
     };
 
+    // Identity is (node_id, received_ts, seq): a retry re-posts a frozen
+    // received_ts and is ignored, while a restarted emitter (seq reset, fresh
+    // received_ts) lands instead of being swallowed.
     statements.push(
       env.DB.prepare(
         `INSERT OR IGNORE INTO readings
-           (node_id, seq, received_at, window_s, n_sub,
-            wind_avg, wind_gust, wind_lull, batt_mv, flags, rssi, snr)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
+           (node_id, seq, received_ts, received_at, ingested_at, calib_tag,
+            window_s, n_sub, wind_avg, wind_gust, wind_lull, batt_mv, flags, rssi, snr)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
       ).bind(
-        clean.node_id, clean.seq, clean.received_at, clean.window_s, clean.n_sub,
-        clean.wind_avg, clean.wind_gust, clean.wind_lull, clean.batt_mv,
+        clean.node_id, clean.seq, clean.received_ts, clean.received_at, clean.ingested_at, clean.calib_tag,
+        clean.window_s, clean.n_sub, clean.wind_avg, clean.wind_gust, clean.wind_lull, clean.batt_mv,
         clean.flags, clean.rssi, clean.snr
       )
     );
 
     if (
       !newest ||
-      clean.received_at > newest.received_at ||
-      (clean.received_at === newest.received_at && clean.seq > newest.seq)
+      clean.received_ts > newest.received_ts ||
+      (clean.received_ts === newest.received_ts && clean.seq > newest.seq)
     ) {
       newest = clean;
     }
@@ -203,7 +216,7 @@ async function latest(env, cors) {
 async function readings(url, env, cors) {
   const limit = Math.min(Math.max(asInt(url.searchParams.get("limit"), 100), 1), 500);
   const { results } = await env.DB
-    .prepare(`SELECT * FROM readings ORDER BY received_at DESC, seq DESC LIMIT ?`)
+    .prepare(`SELECT * FROM readings ORDER BY received_ts DESC, seq DESC LIMIT ?`)
     .bind(limit)
     .all();
   return json({ count: results.length, readings: results }, 200, cors);
