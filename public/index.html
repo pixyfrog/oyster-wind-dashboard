@@ -142,13 +142,32 @@ function render(data) {
     ["sensor_ok",        !!(f & 1), true ],
     ["batt_low",         !!(f & 2), false],
     ["window_truncated", !!(f & 4), false],
+    ["no_pulse",         !!(f & 8), false],
   ];
-  $("flags").innerHTML = bits
+  let flagsHtml = bits
     .map(([name, set, wantSet]) => {
       const bad = wantSet ? !set : set;
       return name + '=<span class="' + (bad ? "flag-bad" : "") + '">' + set + "</span>";
     })
     .join(" &nbsp; ");
+
+  // Bits 4..7 carry why the emitter last restarted, latched at boot from
+  // CHIP_RESET and the watchdog REASON register. This is context, not a fault:
+  // `por` (power-on / brown-out) is set on every cold boot, so it is left dim.
+  // `wdt` is the exception — a watchdog reset means the main loop had stopped,
+  // which is exactly the cause worth seeing after a spell of silence.
+  const boot = [
+    ["por", 16],
+    ["run", 32],
+    ["psm", 64],
+    ["wdt", 128],
+  ]
+    .filter(([, bit]) => f & bit)
+    .map(([name, bit]) => (bit === 128 ? '<span class="flag-bad">' + name + "</span>" : name))
+    .join(",");
+  if (boot) flagsHtml += " &nbsp; boot: " + boot;
+
+  $("flags").innerHTML = flagsHtml;
 
   // Age is measured against the server's clock, not the visitor's.
   const age = (Date.parse(data.now) - Date.parse(p.received_at)) / 1000;
