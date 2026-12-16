@@ -17,7 +17,10 @@
   .wrap { max-width:44rem; margin:0 auto; }
   header { display:flex; flex-wrap:wrap; gap:.75rem 1rem; align-items:center;
            justify-content:space-between; margin-bottom:1.5rem; }
+  .brand { display:flex; align-items:center; gap:.6rem; }
+  .brand img { width:36px; height:36px; display:block; }
   h1 { font-size:1.1rem; font-weight:600; letter-spacing:.02em; color:var(--dim); margin:0; }
+  .intro { color:var(--dim); font-size:.9rem; margin:.25rem 0 .75rem; }
   .controls { display:flex; gap:.5rem; align-items:center; }
   .tab, .chip, .range button {
     background:transparent; border:0; color:var(--dim); font:inherit; cursor:pointer;
@@ -62,18 +65,29 @@
   th, td { text-align:right; padding:.35rem .5rem; border-bottom:1px solid #1e2742; }
   th:first-child, td:first-child { text-align:left; }
   th { color:var(--dim); font-weight:500; }
-  .hist { display:flex; gap:.4rem; align-items:flex-end; height:110px; margin-top:.5rem; }
-  .hist .b { flex:1; background:var(--panel); border-radius:.3rem .3rem 0 0; position:relative; }
-  .hist .b span { position:absolute; bottom:-1.3rem; left:0; right:0; text-align:center;
-                  font-size:.7rem; color:var(--dim); }
-  .bars { margin-top:.5rem; }
+  .hist { display:flex; gap:.35rem; align-items:flex-end; height:140px; margin:1.6rem 0 1.7rem; }
+  .hist .b { flex:1; background:var(--accent); border-radius:.25rem .25rem 0 0; position:relative; min-height:2px; }
+  .hist .b .pct { position:absolute; top:-1.15rem; left:0; right:0; text-align:center;
+                  font-size:.62rem; color:var(--dim); }
+  .hist .b .band { position:absolute; bottom:-1.35rem; left:-3px; right:-3px; text-align:center;
+                   font-size:.62rem; color:var(--dim); white-space:nowrap; }
+  .bars { display:flex; gap:.3rem; align-items:flex-end; height:140px; margin:1.6rem 0 1.7rem; }
+  .bars .col { flex:1; height:100%; position:relative; display:flex; align-items:flex-end; }
+  .bars .col .b2 { width:100%; position:relative; background:var(--panel); border-radius:.25rem .25rem 0 0; min-height:2px; }
+  .bars .col .b2 .avg { position:absolute; left:0; right:0; bottom:0; background:var(--accent);
+                        border-radius:.25rem .25rem 0 0; }
+  .bars .col .day { position:absolute; bottom:-1.35rem; left:-3px; right:-3px; text-align:center;
+                    font-size:.62rem; color:var(--dim); white-space:nowrap; }
   h2 { font-size:.95rem; font-weight:600; color:var(--dim); margin:1.75rem 0 .25rem; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
-    <h1>OYSTER ISLAND — WIND</h1>
+    <div class="brand">
+      <img src="/ckb-logo.png" alt="Cambodia Kiteboarding" width="36" height="36">
+      <h1>OYSTER ISLAND — WIND</h1>
+    </div>
     <div class="controls">
       <div role="tablist" aria-label="Views">
         <button class="tab" role="tab" id="tab-now" aria-controls="panel-now" aria-selected="true">Now</button>
@@ -119,6 +133,8 @@
       <button id="csv" class="chip" type="button">Download CSV</button>
     </div>
 
+    <p class="intro">Archive of 10-minute wind summaries. Windows where the sensor line was held low are excluded and counted; calm windows are counted as zero. Times are Kampot (UTC+7).</p>
+
     <div id="arch-banner" class="banner" role="status"></div>
     <div id="summary" class="cards"></div>
 
@@ -128,11 +144,17 @@
       <figcaption id="chart-cap"></figcaption>
     </figure>
 
-    <h2>By day</h2>
-    <div id="daily"></div>
+    <h2>Daily wind</h2>
+    <figure>
+      <div id="daily"></div>
+      <figcaption>Each bar: daily average (filled) and peak gust (full height), Kampot days.</figcaption>
+    </figure>
 
-    <h2>How often</h2>
-    <div id="hist" class="hist"></div>
+    <h2>Wind speed distribution</h2>
+    <figure>
+      <div id="hist"></div>
+      <figcaption id="hist-cap"></figcaption>
+    </figure>
 
     <h2>Recent readings</h2>
     <div id="table"></div>
@@ -364,22 +386,31 @@ function seriesSvg(data) {
 function barsSvg(daily) {
   const d = (daily || []).slice(-30);
   if (!d.length) return '<div class="empty">No daily data yet.</div>';
+  if (d.length < 2) return '<div class="empty">Not enough days yet — this fills in as the archive grows.</div>';
   const max = Math.max(...d.map((p) => toUnit(p.gust) || 0), 0.1);
-  return '<div class="hist">' + d.map((p) => {
-    const h = Math.max(2, (toUnit(p.avg) / max) * 100);
-    const gh = Math.max(2, (toUnit(p.gust) / max) * 100);
-    return '<div class="b" style="height:' + gh + '%" title="' + fmtDay(p.t) + ': avg ' + speed(p.avg) + ' / gust ' + speed(p.gust) + " " + unitLbl() + '">' +
-      '<div style="position:absolute;bottom:0;left:0;right:0;height:' + h + '%;background:#6ea8fe;border-radius:.3rem .3rem 0 0"></div></div>';
+  const stride = Math.ceil(d.length / 8);
+  return '<div class="bars">' + d.map((p, i) => {
+    const gustH = Math.max(2, ((toUnit(p.gust) || 0) / max) * 100);
+    const avgPct = p.gust > 0 ? Math.min(100, (p.avg / p.gust) * 100) : 0;
+    const day = (i % stride === 0 || i === d.length - 1) ? '<span class="day">' + fmtDay(p.t) + "</span>" : "";
+    return '<div class="col" title="' + fmtDay(p.t) + ": avg " + speed(p.avg) + " / gust " + speed(p.gust) + " " + unitLbl() + '">' +
+      '<div class="b2" style="height:' + gustH + '%"><div class="avg" style="height:' + avgPct + '%"></div></div>' + day + "</div>";
   }).join("") + "</div>";
 }
 function histHtml(dist) {
   const e = dist.edges, c = dist.counts;
+  const sum = c.reduce((a, b) => a + b, 0);
   const max = Math.max(...c, 1);
+  const kn = (tenths) => Math.round((tenths / 10) * MS_TO_KN);
   return '<div class="hist">' + c.map((n, i) => {
-    const lo = Math.round(toUnit(e[i])), hi = e[i + 1] != null ? Math.round(toUnit(e[i + 1])) : null;
+    const lo = kn(e[i]);
+    const hi = e[i + 1] != null ? kn(e[i + 1]) : null;
     const label = hi == null ? lo + "+" : lo + "–" + hi;
-    const h = Math.max(2, (n / max) * 100);
-    return '<div class="b" style="height:' + h + '%" title="' + label + " " + unitLbl() + ": " + n + ' windows"><span>' + label + "</span></div>";
+    const pct = sum ? Math.round((n / sum) * 100) : 0;
+    const h = n > 0 ? Math.max(3, (n / max) * 100) : 1;
+    return '<div class="b" style="height:' + h + '%" title="' + label + " kn: " + n + " windows (" + pct + '%)">' +
+      (n > 0 ? '<span class="pct">' + pct + "%</span>" : "") +
+      '<span class="band">' + label + "</span></div>";
   }).join("") + "</div>";
 }
 function renderArchive(data) {
@@ -401,6 +432,9 @@ function renderArchive(data) {
   $("chart-cap").textContent = RANGE_LABEL[data.range] + " · " + (data.bucket >= 86400 ? "daily" : data.bucket >= 3600 ? (data.bucket / 3600) + "-hourly" : "hourly") + " buckets · band is lull–gust.";
   $("daily").innerHTML = barsSvg(data.daily);
   $("hist").innerHTML = histHtml(data.distribution);
+  $("hist-cap").textContent = s.n
+    ? "Share of " + s.n + " 10-minute windows by mean speed (knots), " + RANGE_LABEL[data.range] + "."
+    : "No data in this range yet.";
 
   const rows = (data.recent || []).slice(0, 20);
   $("table").innerHTML = rows.length

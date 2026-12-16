@@ -255,8 +255,9 @@ const RANGES = {
 // Cambodia has no DST, so a fixed +7 h is exactly Asia/Phnom_Penh.
 const DEFAULT_TZ = 7 * 3600;
 
-// Wind histogram edges, in tenths of m/s, at 5-knot steps (5 kn = 25.7 tenths).
-const HIST_EDGES = [0, 26, 51, 77, 103, 129, 154];
+// Wind histogram edges, in tenths of m/s: 2-knot steps up to 10 kn, then 5-knot
+// steps to 30, then a 30+ band. Finer at the low end, where light-air days live.
+const HIST_EDGES = [0, 10, 21, 31, 41, 51, 77, 103, 129, 154];
 
 // Aggregate the archive for one range. Wind statistics exclude `sensor_ok = 0`
 // windows (the line was held low — a dead sensor, not calm) but they are counted
@@ -331,9 +332,10 @@ async function archive(url, env, cors) {
     await env.DB
       .prepare(
         `SELECT CASE
-             WHEN wind_avg < 26 THEN 0 WHEN wind_avg < 51 THEN 1 WHEN wind_avg < 77 THEN 2
-             WHEN wind_avg < 103 THEN 3 WHEN wind_avg < 129 THEN 4 WHEN wind_avg < 154 THEN 5
-             ELSE 6 END AS band, COUNT(*) AS n
+             WHEN wind_avg < 10 THEN 0 WHEN wind_avg < 21 THEN 1 WHEN wind_avg < 31 THEN 2
+             WHEN wind_avg < 41 THEN 3 WHEN wind_avg < 51 THEN 4 WHEN wind_avg < 77 THEN 5
+             WHEN wind_avg < 103 THEN 6 WHEN wind_avg < 129 THEN 7 WHEN wind_avg < 154 THEN 8
+             ELSE 9 END AS band, COUNT(*) AS n
            FROM readings WHERE ${valid} GROUP BY band`
       )
       .bind(from, now)
