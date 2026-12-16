@@ -3,200 +3,435 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b1020">
 <title>Oyster Island wind</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon.svg">
 <style>
-  :root { --bg:#0b1020; --fg:#e8ecf5; --dim:#8a93a8; --warn:#ffb020; --bad:#ff5c5c; }
-  body { margin:0; padding:2rem 1rem; background:var(--bg); color:var(--fg);
+  :root { --bg:#0b1020; --fg:#e8ecf5; --dim:#8a93a8; --warn:#ffb020; --bad:#ff5c5c;
+          --accent:#6ea8fe; --panel:#141a2e; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:2rem 1rem 3rem; background:var(--bg); color:var(--fg);
          font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
   .wrap { max-width:44rem; margin:0 auto; }
-  h1 { font-size:1.1rem; font-weight:600; letter-spacing:.02em; color:var(--dim); margin:0 0 1.5rem; }
-  .wind { font-size:4.5rem; font-weight:700; line-height:1; }
+  header { display:flex; flex-wrap:wrap; gap:.75rem 1rem; align-items:center;
+           justify-content:space-between; margin-bottom:1.5rem; }
+  h1 { font-size:1.1rem; font-weight:600; letter-spacing:.02em; color:var(--dim); margin:0; }
+  .controls { display:flex; gap:.5rem; align-items:center; }
+  .tab, .chip, .range button {
+    background:transparent; border:0; color:var(--dim); font:inherit; cursor:pointer;
+    padding:.4rem .8rem; border-radius:.5rem; }
+  .tab[aria-selected="true"] { background:var(--panel); color:var(--fg); font-weight:600; }
+  .units button[aria-pressed="true"], .range button[aria-pressed="true"] {
+    background:var(--panel); color:var(--fg); font-weight:600; }
+  .tab:focus-visible, .range button:focus-visible, .units button:focus-visible {
+    outline:2px solid var(--accent); outline-offset:2px; }
+  .wind { font-size:4.5rem; font-weight:700; line-height:1; font-variant-numeric:tabular-nums; }
   .wind span { font-size:1.4rem; font-weight:400; color:var(--dim); margin-left:.4rem; }
+  .trend { font-size:1rem; font-weight:600; margin-left:.6rem; }
   .sub { color:var(--dim); margin-top:.4rem; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(9rem,1fr)); gap:1rem; margin:2rem 0 1.5rem; }
-  .cell { background:#141a2e; border-radius:.6rem; padding:.8rem 1rem; }
-  .cell dt { font-size:.75rem; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); }
+  #spark { width:100%; height:44px; margin-top:.75rem; display:block; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(8.5rem,1fr)); gap:1rem;
+          margin:1.75rem 0 1.25rem; }
+  .cell { background:var(--panel); border-radius:.6rem; padding:.8rem 1rem; }
+  .cell dt, .card dt { font-size:.72rem; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); }
   .cell dd { margin:.25rem 0 0; font-size:1.25rem; font-weight:600; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(8.5rem,1fr)); gap:1rem; margin:1rem 0; }
+  .card { background:var(--panel); border-radius:.6rem; padding:.8rem 1rem; }
+  .card dd { margin:.25rem 0 0; font-size:1.2rem; font-weight:600; }
   .flags { font-size:.9rem; color:var(--dim); }
   .flag-bad { color:var(--bad); font-weight:600; }
-  .banner { margin-top:1.5rem; padding:.7rem 1rem; border-radius:.6rem; font-weight:600; display:none; }
+  .banner { margin-top:1rem; padding:.7rem 1rem; border-radius:.6rem; font-weight:600; display:none; }
   .banner.stale { display:block; background:#3a2a12; color:var(--warn); }
   .banner.offline { display:block; background:#3a1414; color:var(--bad); }
   .receiver { margin-top:1rem; font-size:.95rem; color:var(--dim); }
   .receiver.down { color:var(--bad); font-weight:600; }
-  .foot { margin-top:1.5rem; font-size:.85rem; color:var(--dim); }
+  .foot { margin-top:1.25rem; font-size:.85rem; color:var(--dim); }
+  details.status { margin-top:1.25rem; }
+  details.status summary { cursor:pointer; color:var(--dim); font-size:.9rem; }
+  details.status > div { margin-top:.6rem; }
+  .range { display:flex; flex-wrap:wrap; gap:.25rem; align-items:center; margin-bottom:.5rem; }
+  .range .spacer { flex:1; }
+  figure { margin:0; }
+  .chart { width:100%; height:auto; display:block; margin-top:.5rem; }
+  .axis { fill:var(--dim); font-size:11px; }
+  figcaption { color:var(--dim); font-size:.85rem; margin-top:.4rem; }
+  .empty { color:var(--dim); padding:1.5rem 0; }
+  table { width:100%; border-collapse:collapse; font-size:.85rem; margin-top:.5rem; }
+  th, td { text-align:right; padding:.35rem .5rem; border-bottom:1px solid #1e2742; }
+  th:first-child, td:first-child { text-align:left; }
+  th { color:var(--dim); font-weight:500; }
+  .hist { display:flex; gap:.4rem; align-items:flex-end; height:110px; margin-top:.5rem; }
+  .hist .b { flex:1; background:var(--panel); border-radius:.3rem .3rem 0 0; position:relative; }
+  .hist .b span { position:absolute; bottom:-1.3rem; left:0; right:0; text-align:center;
+                  font-size:.7rem; color:var(--dim); }
+  .bars { margin-top:.5rem; }
+  h2 { font-size:.95rem; font-weight:600; color:var(--dim); margin:1.75rem 0 .25rem; }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>OYSTER ISLAND — WIND</h1>
+  <header>
+    <h1>OYSTER ISLAND — WIND</h1>
+    <div class="controls">
+      <div role="tablist" aria-label="Views">
+        <button class="tab" role="tab" id="tab-now" aria-controls="panel-now" aria-selected="true">Now</button>
+        <button class="tab" role="tab" id="tab-archive" aria-controls="panel-archive" aria-selected="false" tabindex="-1">Archive</button>
+      </div>
+      <div class="units" role="group" aria-label="Wind speed units">
+        <button class="chip" data-unit="kn" aria-pressed="true">kn</button>
+        <button class="chip" data-unit="ms" aria-pressed="false">m/s</button>
+      </div>
+    </div>
+  </header>
 
-  <div id="wind" class="wind">--<span>kn</span></div>
-  <div id="ms" class="sub">&nbsp;</div>
-  <div id="banner" class="banner"></div>
+  <section id="panel-now" role="tabpanel" aria-labelledby="tab-now" tabindex="0">
+    <div><span id="wind" class="wind">--</span><span id="trend" class="trend"></span></div>
+    <div id="ms" class="sub">&nbsp;</div>
+    <svg id="spark" viewBox="0 0 360 44" preserveAspectRatio="none" aria-hidden="true" hidden></svg>
+    <div id="banner" class="banner" role="status" aria-live="polite"></div>
 
-  <dl class="grid">
-    <div class="cell"><dt>Gust</dt><dd id="gust">--</dd></div>
-    <div class="cell"><dt>Lull</dt><dd id="lull">--</dd></div>
-    <div class="cell"><dt>Window</dt><dd id="window">--</dd></div>
-    <div class="cell"><dt>Battery</dt><dd id="batt">--</dd></div>
-    <div class="cell"><dt>Packet</dt><dd id="seq">--</dd></div>
-    <div class="cell"><dt>Signal</dt><dd id="rssi">--</dd></div>
-  </dl>
+    <dl class="grid">
+      <div class="cell"><dt>Gust</dt><dd id="gust">--</dd></div>
+      <div class="cell"><dt>Lull</dt><dd id="lull">--</dd></div>
+      <div class="cell"><dt>Window</dt><dd id="window">--</dd></div>
+      <div class="cell"><dt>Battery</dt><dd id="batt">--</dd></div>
+      <div class="cell"><dt>Signal</dt><dd id="rssi">--</dd></div>
+      <div class="cell"><dt>Packet</dt><dd id="seq">--</dd></div>
+    </dl>
 
-  <div id="flags" class="flags">&nbsp;</div>
-  <div id="receiver" class="receiver">&nbsp;</div>
-  <div id="updated" class="foot">&nbsp;</div>
+    <details class="status">
+      <summary>Station status</summary>
+      <div id="flags" class="flags">&nbsp;</div>
+      <div id="receiver" class="receiver">&nbsp;</div>
+    </details>
+    <div id="updated" class="foot">&nbsp;</div>
+  </section>
+
+  <section id="panel-archive" role="tabpanel" aria-labelledby="tab-archive" tabindex="0" hidden>
+    <div class="range" role="group" aria-label="Range">
+      <button data-range="24h">24 h</button>
+      <button data-range="7d">7 d</button>
+      <button data-range="30d">30 d</button>
+      <button data-range="all">All</button>
+      <span class="spacer"></span>
+      <button id="csv" class="chip" type="button">Download CSV</button>
+    </div>
+
+    <div id="arch-banner" class="banner" role="status"></div>
+    <div id="summary" class="cards"></div>
+
+    <h2>Wind over time</h2>
+    <figure>
+      <div id="chart"></div>
+      <figcaption id="chart-cap"></figcaption>
+    </figure>
+
+    <h2>By day</h2>
+    <div id="daily"></div>
+
+    <h2>How often</h2>
+    <div id="hist" class="hist"></div>
+
+    <h2>Recent readings</h2>
+    <div id="table"></div>
+    <div id="arch-status" class="foot"></div>
+  </section>
 </div>
 
 <script>
-// Same origin as the Worker, so no address is needed here.
 const API = "";
-const POLL_MS = 30000;
+const TZ = "Asia/Phnom_Penh";        // Cambodia: fixed +7, no DST
 const MS_TO_KN = 1.943844;
-const HEARTBEAT_INTERVAL_S = 600; // must match the receiver's heartbeat interval
+const POLL_MS = 30000;
+const HEARTBEAT_INTERVAL_S = 600;    // must match the receiver's heartbeat interval
+const RANGE_LABEL = { "24h": "last 24 hours", "7d": "last 7 days", "30d": "last 30 days", "all": "all time" };
+
+let unit = localStorage.getItem("oyster-unit") || "kn";
+let nowTimer = null;
+let archRange = localStorage.getItem("oyster-range") || "7d";
+let archCache = {};
 
 const $ = (id) => document.getElementById(id);
-const kn = (tenths) => (tenths / 10 * MS_TO_KN).toFixed(1);
-const ms = (tenths) => (tenths / 10).toFixed(1);
+const toUnit = (tenths) => tenths == null ? null : (unit === "kn" ? tenths / 10 * MS_TO_KN : tenths / 10);
+const unitLbl = () => unit === "kn" ? "kn" : "m/s";
+const speed = (tenths) => tenths == null ? "--" : toUnit(tenths).toFixed(1);
 
-function showBanner(kind, text) {
-  const b = $("banner");
-  b.className = kind ? "banner " + kind : "banner";
-  b.textContent = text || "";
-}
+const fmtClock = (iso) => new Intl.DateTimeFormat(undefined, { timeZone: TZ, hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
+const fmtDay = (sec) => new Intl.DateTimeFormat(undefined, { timeZone: TZ, month: "short", day: "numeric" }).format(new Date(sec * 1000));
+const fmtHour = (sec) => new Intl.DateTimeFormat(undefined, { timeZone: TZ, hour: "2-digit", minute: "2-digit" }).format(new Date(sec * 1000));
+const fmtFull = (sec) => new Intl.DateTimeFormat(undefined, { timeZone: TZ, year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(sec * 1000));
 
 function ago(sec) {
   if (sec < 90) return Math.round(sec) + " s ago";
   if (sec < 5400) return Math.round(sec / 60) + " min ago";
   return Math.round(sec / 3600) + " h ago";
 }
+function showBanner(el, kind, text) {
+  el.className = kind ? "banner " + kind : "banner";
+  el.textContent = text || "";
+}
 
-// One line for the receiver itself, judged against the server's clock. A
-// heartbeat older than three intervals means the receiver is down.
+// ---- tabs & router ----
+function showTab(tab) {
+  const isArchive = tab === "archive";
+  $("tab-now").setAttribute("aria-selected", String(!isArchive));
+  $("tab-archive").setAttribute("aria-selected", String(isArchive));
+  $("tab-now").tabIndex = isArchive ? -1 : 0;
+  $("tab-archive").tabIndex = isArchive ? 0 : -1;
+  $("panel-now").hidden = isArchive;
+  $("panel-archive").hidden = !isArchive;
+  if (isArchive) { stopNow(); loadArchive(archRange); }
+  else { loadNow(); startNow(); }
+}
+function route() {
+  const tab = (location.hash.replace("#", "") === "archive") ? "archive" : "now";
+  showTab(tab);
+}
+$("tab-now").addEventListener("click", () => { location.hash = "#now"; });
+$("tab-archive").addEventListener("click", () => { location.hash = "#archive"; });
+for (const [id, other] of [["tab-now", "tab-archive"], ["tab-archive", "tab-now"]]) {
+  $(id).addEventListener("keydown", (e) => {
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); $(other).click(); }
+  });
+}
+addEventListener("hashchange", route);
+
+// ---- units ----
+function setUnit(u) {
+  unit = u;
+  localStorage.setItem("oyster-unit", u);
+  document.querySelectorAll(".units button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.unit === u)));
+  if (!$("panel-now").hidden) loadNow();
+  if (!$("panel-archive").hidden && archCache[archRange]) renderArchive(archCache[archRange]);
+}
+document.querySelectorAll(".units button").forEach((b) => b.addEventListener("click", () => setUnit(b.dataset.unit)));
+
+// ---- Now tab ----
 function renderReceiver(data) {
   const el = $("receiver");
   const hb = data.heartbeat;
-
-  if (!hb) {
-    el.className = "receiver down";
-    el.textContent = "receiver: no heartbeat yet";
-    return;
-  }
-
+  if (!hb) { el.className = "receiver down"; el.textContent = "receiver: no heartbeat yet"; return; }
   const hbAge = (Date.parse(data.now) - Date.parse(hb.received_at)) / 1000;
-  const down = hbAge > 3 * HEARTBEAT_INTERVAL_S;
-
-  if (down) {
+  if (hbAge > 3 * HEARTBEAT_INTERVAL_S) {
     el.className = "receiver down";
     el.textContent = "receiver down · last heartbeat " + ago(hbAge);
     return;
   }
-
-  // Prefer the latest reading's own stamp: it is refreshed by every packet,
-  // whereas the heartbeat's last_packet_age_s is only a 10-minute snapshot, so
-  // projecting it forward with hbAge overstates the gap between packets.
   let packetAge = null;
   if (data.latest && data.latest.received_at) {
     packetAge = (Date.parse(data.now) - Date.parse(data.latest.received_at)) / 1000;
   } else if (hb.last_packet_age_s !== null) {
     packetAge = hb.last_packet_age_s + Math.max(0, hbAge);
   }
-
-  const packet =
-    packetAge === null
-      ? "last island packet: never heard"
-      : "last island packet " + ago(Math.max(0, packetAge));
-
   el.className = "receiver";
-  el.textContent = "receiver alive · " + packet;
+  el.textContent = "receiver alive · " +
+    (packetAge === null ? "last island packet: never heard" : "last island packet " + ago(Math.max(0, packetAge)));
 }
-
-function render(data) {
+function flagsHtml(f) {
+  const bits = [
+    ["sensor_ok", !!(f & 1), true],
+    ["batt_low", !!(f & 2), false],
+    ["window_truncated", !!(f & 4), false],
+    ["no_pulse", !!(f & 8), false],
+  ];
+  let html = bits.map(([name, set, want]) => {
+    const bad = want ? !set : set;
+    return name + '=<span class="' + (bad ? "flag-bad" : "") + '">' + set + "</span>";
+  }).join(" &nbsp; ");
+  const boot = [["por", 16], ["run", 32], ["psm", 64], ["wdt", 128]]
+    .filter(([, bit]) => f & bit)
+    .map(([name, bit]) => bit === 128 ? '<span class="flag-bad">' + name + "</span>" : name)
+    .join(",");
+  if (boot) html += " &nbsp; boot: " + boot;
+  return html;
+}
+function renderSpark(recent) {
+  const el = $("spark");
+  const pts = (recent || []).slice().reverse().filter((r) => r.wind_avg != null);
+  if (pts.length < 2) { el.hidden = true; return; }
+  const W = 360, H = 44, P = 4;
+  const max = Math.max(...pts.map((p) => toUnit(p.wind_avg)), 0.1);
+  const x = (i) => P + (i / (pts.length - 1)) * (W - 2 * P);
+  const y = (v) => H - P - (v / max) * (H - 2 * P);
+  const d = pts.map((p, i) => (i ? "L" : "M") + x(i).toFixed(1) + " " + y(toUnit(p.wind_avg)).toFixed(1)).join(" ");
+  const last = pts.length - 1;
+  el.hidden = false;
+  el.innerHTML = '<path d="' + d + '" fill="none" stroke="#6ea8fe" stroke-width="2"/>' +
+    '<circle cx="' + x(last).toFixed(1) + '" cy="' + y(toUnit(pts[last].wind_avg)).toFixed(1) + '" r="2.5" fill="#6ea8fe"/>';
+}
+function renderNow(data) {
   renderReceiver(data);
-
   const p = data.latest;
-
   if (!p) {
-    $("wind").innerHTML = '--<span>kn</span>';
-    $("ms").textContent = "";
-    ["gust","lull","window","batt","seq","rssi"].forEach((k) => ($(k).textContent = "--"));
-    $("flags").innerHTML = "&nbsp;";
-    showBanner("offline", "No reading has ever been received.");
+    $("wind").textContent = "--"; $("trend").textContent = ""; $("ms").textContent = "";
+    ["gust", "lull", "window", "batt", "rssi", "seq"].forEach((k) => ($(k).textContent = "--"));
+    $("flags").innerHTML = "&nbsp;"; $("spark").hidden = true;
+    showBanner($("banner"), "offline", "No reading has ever been received.");
     $("updated").textContent = "";
     return;
   }
+  $("wind").innerHTML = speed(p.wind_avg) + '<span>' + unitLbl() + "</span>";
+  $("ms").textContent = unit === "kn" && p.wind_avg != null ? (p.wind_avg / 10).toFixed(1) + " m/s" : "";
 
-  $("wind").innerHTML = kn(p.wind_avg) + '<span>kn</span>';
-  $("ms").textContent = p.wind_avg === null ? "" : ms(p.wind_avg) + " m/s";
-  $("gust").textContent = p.wind_gust === null ? "--" : kn(p.wind_gust) + " kn";
-  $("lull").textContent = p.wind_lull === null ? "--" : kn(p.wind_lull) + " kn";
+  // Trend against the previous window (recent is newest-first).
+  const prev = (data.recent && data.recent[1]) ? data.recent[1].wind_avg : null;
+  if (p.wind_avg != null && prev != null) {
+    const diff = p.wind_avg - prev;                    // tenths of m/s
+    const t = Math.abs(diff) < 5 ? ["→", "var(--dim)"] : diff > 0 ? ["↑", "var(--accent)"] : ["↓", "var(--warn)"];
+    $("trend").textContent = t[0];
+    $("trend").style.color = t[1];
+    $("trend").title = (diff > 0 ? "+" : "") + (diff / 10).toFixed(1) + " m/s vs previous";
+  } else { $("trend").textContent = ""; }
+
+  renderSpark(data.recent);
+  $("gust").textContent = speed(p.wind_gust) + " " + unitLbl();
+  $("lull").textContent = speed(p.wind_lull) + " " + unitLbl();
   $("window").textContent = p.window_s + " s / " + p.n_sub;
-  // 0 mV with batt_low clear means "not measured" by design, not a flat cell.
   $("batt").textContent = p.batt_mv ? (p.batt_mv / 1000).toFixed(2) + " V" : "n/a";
+  $("rssi").textContent = p.rssi == null ? "--" : p.rssi + " dBm";
   $("seq").textContent = p.seq;
-  $("rssi").textContent = p.rssi === null ? "--" : p.rssi + " dBm";
+  $("flags").innerHTML = flagsHtml(p.flags || 0);
 
-  const f = p.flags || 0;
-  const bits = [
-    ["sensor_ok",        !!(f & 1), true ],
-    ["batt_low",         !!(f & 2), false],
-    ["window_truncated", !!(f & 4), false],
-    ["no_pulse",         !!(f & 8), false],
-  ];
-  let flagsHtml = bits
-    .map(([name, set, wantSet]) => {
-      const bad = wantSet ? !set : set;
-      return name + '=<span class="' + (bad ? "flag-bad" : "") + '">' + set + "</span>";
-    })
-    .join(" &nbsp; ");
-
-  // Bits 4..7 carry why the emitter last restarted, latched at boot from
-  // CHIP_RESET and the watchdog REASON register. This is context, not a fault:
-  // `por` (power-on / brown-out) is set on every cold boot, so it is left dim.
-  // `wdt` is the exception — a watchdog reset means the main loop had stopped,
-  // which is exactly the cause worth seeing after a spell of silence.
-  const boot = [
-    ["por", 16],
-    ["run", 32],
-    ["psm", 64],
-    ["wdt", 128],
-  ]
-    .filter(([, bit]) => f & bit)
-    .map(([name, bit]) => (bit === 128 ? '<span class="flag-bad">' + name + "</span>" : name))
-    .join(",");
-  if (boot) flagsHtml += " &nbsp; boot: " + boot;
-
-  $("flags").innerHTML = flagsHtml;
-
-  // Age is measured against the server's clock, not the visitor's.
   const age = (Date.parse(data.now) - Date.parse(p.received_at)) / 1000;
   const staleAfter = Math.max(3 * (p.window_s || 600), 300);
+  if (age > staleAfter * 3) showBanner($("banner"), "offline", "Station offline — last reading " + Math.round(age / 60) + " min ago.");
+  else if (age > staleAfter) showBanner($("banner"), "stale", "Reading is late — last update " + Math.round(age / 60) + " min ago.");
+  else showBanner($("banner"), null, "");
 
-  if (age > staleAfter * 3) {
-    showBanner("offline", "Station offline — last reading " + Math.round(age / 60) + " min ago.");
-  } else if (age > staleAfter) {
-    showBanner("stale", "Reading is late — last update " + Math.round(age / 60) + " min ago.");
-  } else {
-    showBanner(null, "");
-  }
-
-  $("updated").textContent =
-    "Updated " + Math.round(age) + " s ago · received " + p.received_at.replace("T", " ").slice(0, 19) + " UTC";
+  $("updated").textContent = "Updated " + Math.round(age) + " s ago · received " +
+    fmtFull(Date.parse(p.received_at) / 1000) + " (Kampot time)";
 }
-
-async function tick() {
+async function loadNow() {
   try {
     const res = await fetch(API + "/latest", { cache: "no-store" });
     if (!res.ok) throw new Error("HTTP " + res.status);
-    render(await res.json());
+    renderNow(await res.json());
+  } catch (err) { showBanner($("banner"), "offline", "Cannot reach the server: " + err.message); }
+}
+function startNow() { stopNow(); nowTimer = setInterval(loadNow, POLL_MS); }
+function stopNow() { if (nowTimer) { clearInterval(nowTimer); nowTimer = null; } }
+
+// ---- Archive tab ----
+function segs(s, bucket) {
+  const out = []; let cur = [];
+  for (const p of s) {
+    if (cur.length && p.t - cur[cur.length - 1].t > bucket * 1.6) { out.push(cur); cur = []; }
+    cur.push(p);
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+function niceCeil(v) {
+  if (v <= 0) return 1;
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  return Math.ceil(v / p) * p;
+}
+function seriesSvg(data) {
+  const s = data.series || [];
+  if (s.length < 2) return '<div class="empty">Not enough data in this range yet.</div>';
+  const W = 720, H = 240, PL = 40, PR = 10, PT = 12, PB = 26;
+  const t0 = s[0].t, t1 = s[s.length - 1].t, span = (t1 - t0) || 1;
+  const yMax = niceCeil(Math.max(...s.map((p) => toUnit(p.gust) || 0), 0.1));
+  const X = (t) => PL + ((t - t0) / span) * (W - PL - PR);
+  const Y = (v) => H - PB - (v / yMax) * (H - PT - PB);
+
+  let band = "", mean = "";
+  for (const seg of segs(s, data.bucket)) {
+    if (seg.length < 2) continue;
+    const top = seg.map((p) => X(p.t).toFixed(1) + " " + Y(toUnit(p.gust)).toFixed(1));
+    const bot = seg.slice().reverse().map((p) => X(p.t).toFixed(1) + " " + Y(toUnit(p.lull)).toFixed(1));
+    band += '<path d="M' + top.join(" L") + " L" + bot.join(" L") + ' Z" fill="#6ea8fe" opacity="0.18"/>';
+    mean += '<path d="M' + seg.map((p) => X(p.t).toFixed(1) + " " + Y(toUnit(p.avg)).toFixed(1)).join(" L") + '" fill="none" stroke="#6ea8fe" stroke-width="2"/>';
+  }
+
+  let grid = "";
+  for (let i = 0; i <= 3; i++) {
+    const v = (yMax / 3) * i, y = Y(v);
+    grid += '<line x1="' + PL + '" x2="' + (W - PR) + '" y1="' + y.toFixed(1) + '" y2="' + y.toFixed(1) + '" stroke="#1e2742"/>' +
+      '<text class="axis" x="' + (PL - 6) + '" y="' + (y + 3).toFixed(1) + '" text-anchor="end">' + v.toFixed(0) + "</text>";
+  }
+  const lab = data.bucket >= 86400 ? fmtDay : fmtHour;
+  let xlab = "";
+  for (let i = 0; i <= 4; i++) {
+    const t = t0 + (span * i) / 4;
+    xlab += '<text class="axis" x="' + X(t).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle">' + lab(t) + "</text>";
+  }
+  return '<svg class="chart" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Mean wind with gust and lull band over ' + RANGE_LABEL[data.range] + '">' +
+    grid + band + mean + xlab + "</svg>";
+}
+function barsSvg(daily) {
+  const d = (daily || []).slice(-30);
+  if (!d.length) return '<div class="empty">No daily data yet.</div>';
+  const max = Math.max(...d.map((p) => toUnit(p.gust) || 0), 0.1);
+  return '<div class="hist">' + d.map((p) => {
+    const h = Math.max(2, (toUnit(p.avg) / max) * 100);
+    const gh = Math.max(2, (toUnit(p.gust) / max) * 100);
+    return '<div class="b" style="height:' + gh + '%" title="' + fmtDay(p.t) + ': avg ' + speed(p.avg) + ' / gust ' + speed(p.gust) + " " + unitLbl() + '">' +
+      '<div style="position:absolute;bottom:0;left:0;right:0;height:' + h + '%;background:#6ea8fe;border-radius:.3rem .3rem 0 0"></div></div>';
+  }).join("") + "</div>";
+}
+function histHtml(dist) {
+  const e = dist.edges, c = dist.counts;
+  const max = Math.max(...c, 1);
+  return '<div class="hist">' + c.map((n, i) => {
+    const lo = Math.round(toUnit(e[i])), hi = e[i + 1] != null ? Math.round(toUnit(e[i + 1])) : null;
+    const label = hi == null ? lo + "+" : lo + "–" + hi;
+    const h = Math.max(2, (n / max) * 100);
+    return '<div class="b" style="height:' + h + '%" title="' + label + " " + unitLbl() + ": " + n + ' windows"><span>' + label + "</span></div>";
+  }).join("") + "</div>";
+}
+function renderArchive(data) {
+  const s = data.summary || {};
+  const card = (dt, dd, sub) => '<div class="card"><dt>' + dt + "</dt><dd>" + dd + "</dd>" + (sub ? '<div class="sub" style="margin:0">' + sub + "</div>" : "") + "</div>";
+  $("summary").innerHTML =
+    card("Average", speed(s.avg) + " " + unitLbl(), s.n ? s.n + " windows" : "") +
+    card("Peak gust", speed(s.peak_gust) + " " + unitLbl(), s.peak_gust_ts ? fmtFull(s.peak_gust_ts) : "") +
+    card("Average lull", speed(s.avg_lull) + " " + unitLbl()) +
+    card("Calm", s.n ? Math.round((s.calm_n / s.n) * 100) + "%" : "--", s.calm_n + " windows") +
+    card("Coverage", s.coverage_pct == null ? "--" : s.coverage_pct + "%", s.first_ts ? fmtDay(s.first_ts) + " – " + fmtDay(s.last_ts) : "");
+
+  const warns = [];
+  if (data.tags && data.tags.length > 1) warns.push("⚠ Range spans " + data.tags.length + " calibration tags (" + data.tags.join(", ") + ") — speeds are on different scales.");
+  if (s.sensor_faults) warns.push("⚠ " + s.sensor_faults + " window(s) excluded as sensor faults (line held low).");
+  showBanner($("arch-banner"), "stale", warns.join("  "));
+
+  $("chart").innerHTML = seriesSvg(data);
+  $("chart-cap").textContent = RANGE_LABEL[data.range] + " · " + (data.bucket >= 86400 ? "daily" : data.bucket >= 3600 ? (data.bucket / 3600) + "-hourly" : "hourly") + " buckets · band is lull–gust.";
+  $("daily").innerHTML = barsSvg(data.daily);
+  $("hist").innerHTML = histHtml(data.distribution);
+
+  const rows = (data.recent || []).slice(0, 20);
+  $("table").innerHTML = rows.length
+    ? '<table><thead><tr><th>Time</th><th>Seq</th><th>Avg</th><th>Gust</th><th>Lull</th><th>RSSI</th></tr></thead><tbody>' +
+      rows.map((r) => "<tr><td>" + fmtFull(r.received_ts) + "</td><td>" + r.seq + "</td><td>" + speed(r.wind_avg) + "</td><td>" +
+        speed(r.wind_gust) + "</td><td>" + speed(r.wind_lull) + "</td><td>" + (r.rssi == null ? "--" : r.rssi) + "</td></tr>").join("") +
+      "</tbody></table>"
+    : '<div class="empty">No readings in this range.</div>';
+  $("arch-status").textContent = rows.length ? "Times shown in Kampot time (UTC+7)." : "";
+}
+async function loadArchive(range) {
+  archRange = range;
+  localStorage.setItem("oyster-range", range);
+  document.querySelectorAll(".range button[data-range]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.range === range)));
+  $("summary").innerHTML = '<div class="empty">Loading…</div>';
+  try {
+    const res = await fetch(API + "/archive?range=" + range, { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    archCache[range] = await res.json();
+    renderArchive(archCache[range]);
   } catch (err) {
-    showBanner("offline", "Cannot reach the server: " + err.message);
+    $("summary").innerHTML = "";
+    $("chart").innerHTML = '<div class="empty">Cannot load the archive: ' + err.message + "</div>";
   }
 }
+document.querySelectorAll(".range button[data-range]").forEach((b) => b.addEventListener("click", () => loadArchive(b.dataset.range)));
+$("csv").addEventListener("click", () => { location.href = API + "/export?range=" + archRange; });
 
-tick();
-setInterval(tick, POLL_MS);
+// ---- boot ----
+document.querySelectorAll(".units button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.unit === unit)));
+route();
 </script>
 </body>
 </html>

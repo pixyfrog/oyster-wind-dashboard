@@ -15,6 +15,8 @@ export default {
     if (url.pathname === "/heartbeat" && request.method === "POST") return await heartbeat(request, env, cors);
     if (url.pathname === "/latest" && request.method === "GET") return await latest(env, cors);
     if (url.pathname === "/readings" && request.method === "GET") return await readings(url, env, cors);
+    if (url.pathname === "/archive" && request.method === "GET") return await archive(url, env, cors);
+    if (url.pathname === "/export" && request.method === "GET") return await exportCsv(url, env, cors);
     return json({ error: "not found" }, 404, cors);
   },
 };
@@ -203,11 +205,29 @@ async function latest(env, cors) {
     heartbeat = null;
   }
 
+  // The last 24 windows, so the "Now" tab can draw a sparkline and a trend arrow
+  // without a second request. Newest first; the page reverses it for plotting.
+  let recent = [];
+  try {
+    recent = (
+      await env.DB
+        .prepare(
+          `SELECT received_ts, received_at, seq, wind_avg, wind_gust, wind_lull,
+                  window_s, n_sub, batt_mv, flags, rssi, snr
+             FROM readings ORDER BY received_ts DESC LIMIT 24`
+        )
+        .all()
+    ).results;
+  } catch {
+    recent = [];
+  }
+
   return new Response(
     JSON.stringify({
       now: new Date().toISOString(),
       latest: stored ? JSON.parse(stored) : null,
       heartbeat: heartbeat ?? null,
+      recent,
     }),
     { headers: { "content-type": "application/json", "cache-control": "no-store", ...cors } }
   );
@@ -220,4 +240,215 @@ async function readings(url, env, cors) {
     .bind(limit)
     .all();
   return json({ count: results.length, readings: results }, 200, cors);
+}
+
+// Ranges the dashboard offers. `bucket` is the series resolution in seconds:
+// hourly for a day, 3-hourly for a week, daily beyond — so the chart never has
+// to draw more than ~200 points.
+const RANGES = {
+  "24h": { seconds: 24 * 3600, bucket: 3600 },
+  "7d": { seconds: 7 * 86400, bucket: 3 * 3600 },
+  "30d": { seconds: 30 * 86400, bucket: 86400 },
+  all: { seconds: null, bucket: 86400 },
+};
+
+// Cambodia has no DST, so a fixed +7 h is exactly Asia/Phnom_Penh.
+const DEFAULT_TZ = 7 * 3600;
+
+// Wind histogram edges, in tenths of m/s, at 5-knot steps (5 kn = 25.7 tenths).
+const HIST_EDGES = [0, 26, 51, 77, 103, 129, 154];
+
+// Aggregate the archive for one range. Wind statistics exclude `sensor_ok = 0`
+// windows (the line was held low — a dead sensor, not calm) but they are counted
+// so the page can say so; `no_pulse` (bit 3) is a genuine calm and is kept.
+async function archive(url, env, cors) {
+  const range = url.searchParams.get("range") || "7d";
+  const r = RANGES[range];
+  if (!r) return json({ error: "unknown range" }, 400, cors);
+
+  const tzParam = url.searchParams.get("tz");
+  const tz = tzParam === null ? DEFAULT_TZ : asInt(tzParam, DEFAULT_TZ);
+  const now = Math.floor(Date.now() / 1000);
+  const from = r.seconds === null ? 0 : now - r.seconds;
+  const valid = "received_ts >= ? AND received_ts <= ? AND (flags & 1) = 1";
+
+  const summaryRow = await env.DB
+    .prepare(
+      `SELECT COUNT(*) AS n, MIN(received_ts) AS first_ts, MAX(received_ts) AS last_ts,
+              SUM(CASE WHEN (flags & 1) = 1 THEN 1 ELSE 0 END) AS valid_n,
+              AVG(CASE WHEN (flags & 1) = 1 THEN wind_avg END) AS avg,
+              MAX(CASE WHEN (flags & 1) = 1 THEN wind_gust END) AS peak_gust,
+              AVG(CASE WHEN (flags & 1) = 1 THEN wind_lull END) AS avg_lull,
+              SUM(CASE WHEN (flags & 8) != 0 THEN 1 ELSE 0 END) AS calm_n,
+              SUM(CASE WHEN (flags & 1) = 0 THEN 1 ELSE 0 END) AS sensor_faults
+         FROM readings WHERE received_ts >= ? AND received_ts <= ?`
+    )
+    .bind(from, now)
+    .first();
+
+  const peak = await env.DB
+    .prepare(
+      `SELECT received_ts, wind_gust FROM readings
+         WHERE ${valid} ORDER BY wind_gust DESC LIMIT 1`
+    )
+    .bind(from, now)
+    .first();
+
+  const winRow = await env.DB
+    .prepare(
+      `SELECT window_s FROM readings WHERE received_ts >= ? AND received_ts <= ?
+         ORDER BY received_ts DESC LIMIT 1`
+    )
+    .bind(from, now)
+    .first();
+  const window_s = winRow?.window_s || 600;
+
+  // Series buckets are aligned to local time: (t + tz) floored to the bucket,
+  // then shifted back, so a "day" starts at local midnight.
+  const series = (
+    await env.DB
+      .prepare(
+        `SELECT (CAST((received_ts + ?) / ? AS INTEGER) * ?) - ? AS t,
+                COUNT(*) AS n, AVG(wind_avg) AS avg, MAX(wind_gust) AS gust, MIN(wind_lull) AS lull
+           FROM readings WHERE ${valid} GROUP BY t ORDER BY t`
+      )
+      .bind(tz, r.bucket, r.bucket, tz, from, now)
+      .all()
+  ).results;
+
+  const daily = (
+    await env.DB
+      .prepare(
+        `SELECT (CAST((received_ts + ?) / 86400 AS INTEGER) * 86400) - ? AS t,
+                COUNT(*) AS n, AVG(wind_avg) AS avg, MAX(wind_gust) AS gust, MIN(wind_lull) AS lull
+           FROM readings WHERE ${valid} GROUP BY t ORDER BY t`
+      )
+      .bind(tz, tz, from, now)
+      .all()
+  ).results;
+
+  const dist = (
+    await env.DB
+      .prepare(
+        `SELECT CASE
+             WHEN wind_avg < 26 THEN 0 WHEN wind_avg < 51 THEN 1 WHEN wind_avg < 77 THEN 2
+             WHEN wind_avg < 103 THEN 3 WHEN wind_avg < 129 THEN 4 WHEN wind_avg < 154 THEN 5
+             ELSE 6 END AS band, COUNT(*) AS n
+           FROM readings WHERE ${valid} GROUP BY band`
+      )
+      .bind(from, now)
+      .all()
+  ).results;
+
+  const tags = (
+    await env.DB
+      .prepare(
+        `SELECT DISTINCT calib_tag FROM readings WHERE received_ts >= ? AND received_ts <= ?`
+      )
+      .bind(from, now)
+      .all()
+  ).results
+    .map((x) => x.calib_tag)
+    .filter((t) => t !== null && t !== undefined);
+
+  const recent = (
+    await env.DB
+      .prepare(
+        `SELECT received_at, received_ts, seq, wind_avg, wind_gust, wind_lull,
+                window_s, n_sub, flags, rssi, snr
+           FROM readings WHERE received_ts >= ? AND received_ts <= ?
+           ORDER BY received_ts DESC LIMIT 50`
+      )
+      .bind(from, now)
+      .all()
+  ).results;
+
+  const counts = Array(HIST_EDGES.length).fill(0);
+  for (const d of dist) counts[d.band] = d.n;
+
+  const n = summaryRow?.n ?? 0;
+  const first = summaryRow?.first_ts ?? null;
+  const last = summaryRow?.last_ts ?? null;
+  let coverage_pct = null;
+  if (first !== null && last !== null && last > first && window_s > 0) {
+    const expected = Math.floor((last - first) / window_s) + 1;
+    coverage_pct = Math.round((n / expected) * 1000) / 10;
+  }
+
+  return json(
+    {
+      range,
+      now: new Date().toISOString(),
+      window_s,
+      bucket: r.bucket,
+      summary: {
+        n,
+        first_ts: first,
+        last_ts: last,
+        avg: summaryRow?.avg ?? null,
+        peak_gust: summaryRow?.peak_gust ?? null,
+        peak_gust_ts: peak?.received_ts ?? null,
+        avg_lull: summaryRow?.avg_lull ?? null,
+        calm_n: summaryRow?.calm_n ?? 0,
+        sensor_faults: summaryRow?.sensor_faults ?? 0,
+        coverage_pct,
+      },
+      tags,
+      series,
+      daily,
+      distribution: { edges: HIST_EDGES, counts },
+      recent,
+    },
+    200,
+    cors
+  );
+}
+
+// Raw rows for one range as CSV, for the host. Speeds are emitted in m/s (the
+// stored unit is tenths of m/s); the top band is capped so a season stays small.
+async function exportCsv(url, env, cors) {
+  const range = url.searchParams.get("range") || "all";
+  const r = RANGES[range];
+  if (!r) return json({ error: "unknown range" }, 400, cors);
+
+  const now = Math.floor(Date.now() / 1000);
+  const from = r.seconds === null ? 0 : now - r.seconds;
+
+  const { results } = await env.DB
+    .prepare(
+      `SELECT received_at, received_ts, seq, wind_avg, wind_gust, wind_lull,
+              window_s, n_sub, flags, rssi, snr, calib_tag
+         FROM readings WHERE received_ts >= ? AND received_ts <= ?
+         ORDER BY received_ts ASC LIMIT 50000`
+    )
+    .bind(from, now)
+    .all();
+
+  const cols = [
+    "received_at", "received_ts", "seq",
+    "wind_avg_ms", "wind_gust_ms", "wind_lull_ms",
+    "window_s", "n_sub", "flags", "rssi", "snr", "calib_tag",
+  ];
+  const rows = results.map((x) => [
+    x.received_at, x.received_ts, x.seq,
+    x.wind_avg == null ? "" : (x.wind_avg / 10).toFixed(1),
+    x.wind_gust == null ? "" : (x.wind_gust / 10).toFixed(1),
+    x.wind_lull == null ? "" : (x.wind_lull / 10).toFixed(1),
+    x.window_s, x.n_sub, x.flags, x.rssi, x.snr, x.calib_tag,
+  ]);
+  const csv = [cols, ...rows].map((row) => row.map(csvCell).join(",")).join("\n") + "\n";
+
+  return new Response(csv, {
+    headers: {
+      "content-type": "text/csv; charset=utf-8",
+      "content-disposition": `attachment; filename="oyster-wind-${range}.csv"`,
+      ...cors,
+    },
+  });
+}
+
+function csvCell(v) {
+  if (v === null || v === undefined) return "";
+  const s = String(v);
+  return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
