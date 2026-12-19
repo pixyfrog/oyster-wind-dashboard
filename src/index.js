@@ -170,14 +170,15 @@ async function heartbeat(request, env, cors) {
     statements.push(
       env.DB.prepare(
         `INSERT OR IGNORE INTO heartbeats
-           (received_at, last_packet_age_s, packets_since_last, last_rssi, last_snr, uptime_s)
-         VALUES (?,?,?,?,?,?)`
+           (received_at, last_packet_age_s, packets_since_last, last_rssi, last_snr, link_age_s, uptime_s)
+         VALUES (?,?,?,?,?,?,?)`
       ).bind(
         received_at,
         asIntOrNull(row.last_packet_age_s),
         asInt(row.packets_since_last, 0),
         asIntOrNull(row.last_rssi),
         asIntOrNull(row.last_snr),
+        asIntOrNull(row.link_age_s),
         asInt(row.uptime_s, 0)
       )
     );
@@ -196,7 +197,7 @@ async function latest(env, cors) {
   try {
     heartbeat = await env.DB
       .prepare(
-        `SELECT received_at, last_packet_age_s, packets_since_last, last_rssi, last_snr, uptime_s
+        `SELECT received_at, last_packet_age_s, packets_since_last, last_rssi, last_snr, link_age_s, uptime_s
            FROM heartbeats ORDER BY received_at DESC LIMIT 1`
       )
       .first();

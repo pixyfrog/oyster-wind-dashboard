@@ -245,14 +245,24 @@ function renderReceiver(data) {
     el.textContent = "receiver down · last heartbeat " + ago(hbAge);
     return;
   }
+  // Serial fallback only: the T-Beam sends an "alive" line every 60 s. A stale
+  // link age means the serial cable/link is down, not that the island is silent.
+  // Radio mode sends no link_age_s (null), so this is skipped there.
+  const hasLink = hb.link_age_s !== null && hb.link_age_s !== undefined;
+  if (hasLink && hb.link_age_s > 180) {
+    el.className = "receiver down";
+    el.textContent = "receiver: serial link down · last alive " + ago(hb.link_age_s);
+    return;
+  }
   let packetAge = null;
   if (data.latest && data.latest.received_at) {
     packetAge = (Date.parse(data.now) - Date.parse(data.latest.received_at)) / 1000;
   } else if (hb.last_packet_age_s !== null) {
     packetAge = hb.last_packet_age_s + Math.max(0, hbAge);
   }
+  const link = hasLink ? " · serial link " + ago(hb.link_age_s) : "";
   el.className = "receiver";
-  el.textContent = "receiver alive · " +
+  el.textContent = "receiver alive" + link + " · " +
     (packetAge === null ? "last island packet: never heard" : "last island packet " + ago(Math.max(0, packetAge)));
 }
 function flagsHtml(f) {
