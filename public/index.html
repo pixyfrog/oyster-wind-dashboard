@@ -322,7 +322,8 @@ function renderNow(data) {
   } else { $("trend").textContent = ""; }
 
   renderSpark(data.recent);
-  $("gust").textContent = speed(p.wind_gust) + " " + unitLbl();
+  $("gust").innerHTML = speed(p.wind_gust) + " " + unitLbl() +
+    (p.qc_gust_suspect ? ' <span class="flag-bad" title="flagged: likely pulse chatter">⚑</span>' : "");
   $("lull").textContent = speed(p.wind_lull) + " " + unitLbl();
   $("window").textContent = p.window_s + " s / " + p.n_sub;
   $("batt").textContent = p.batt_mv ? (p.batt_mv / 1000).toFixed(2) + " V" : "n/a";
@@ -373,13 +374,33 @@ function seriesSvg(data) {
   const X = (t) => PL + ((t - t0) / span) * (W - PL - PR);
   const Y = (v) => H - PB - (v / yMax) * (H - PT - PB);
 
-  let band = "", mean = "";
+  let band = "", mean = "", marks = "";
   for (const seg of segs(s, data.bucket)) {
-    if (seg.length < 2) continue;
-    const top = seg.map((p) => X(p.t).toFixed(1) + " " + Y(toUnit(p.gust)).toFixed(1));
-    const bot = seg.slice().reverse().map((p) => X(p.t).toFixed(1) + " " + Y(toUnit(p.lull)).toFixed(1));
-    band += '<path d="M' + top.join(" L") + " L" + bot.join(" L") + ' Z" fill="#6ea8fe" opacity="0.18"/>';
-    mean += '<path d="M' + seg.map((p) => X(p.t).toFixed(1) + " " + Y(toUnit(p.avg)).toFixed(1)).join(" L") + '" fill="none" stroke="#6ea8fe" stroke-width="2"/>';
+    // The mean line keeps every bucket, flagged or not: the average is kept.
+    if (seg.length >= 2) {
+      mean += '<path d="M' + seg.map((p) => X(p.t).toFixed(1) + " " + Y(toUnit(p.avg)).toFixed(1)).join(" L") + '" fill="none" stroke="#6ea8fe" stroke-width="2"/>';
+    }
+    // The lull-gust band only spans buckets that still have a gust once flagged
+    // windows are omitted, so a suspect gust never stretches the Y-axis. A
+    // bucket with no surviving gust (all windows flagged) breaks the band.
+    let run = [];
+    const flush = () => {
+      if (run.length >= 2) {
+        const top = run.map((p) => X(p.t).toFixed(1) + " " + Y(toUnit(p.gust)).toFixed(1));
+        const bot = run.slice().reverse().map((p) => X(p.t).toFixed(1) + " " + Y(toUnit(p.lull)).toFixed(1));
+        band += '<path d="M' + top.join(" L") + " L" + bot.join(" L") + ' Z" fill="#6ea8fe" opacity="0.18"/>';
+      }
+      run = [];
+    };
+    for (const p of seg) { if (p.gust == null) flush(); else run.push(p); }
+    flush();
+    // Mark any bucket that contained a flagged window, so a reader can see it.
+    for (const p of seg) {
+      if (p.flagged > 0) {
+        marks += '<circle cx="' + X(p.t).toFixed(1) + '" cy="' + Y(toUnit(p.avg)).toFixed(1) + '" r="3" fill="none" stroke="#ffb020" stroke-width="1.5"><title>' +
+          p.flagged + " flagged gust artefact(s) omitted</title></circle>";
+      }
+    }
   }
 
   let grid = "";
@@ -395,7 +416,7 @@ function seriesSvg(data) {
     xlab += '<text class="axis" x="' + X(t).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle">' + lab(t) + "</text>";
   }
   return '<svg class="chart" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Mean wind with gust and lull band over ' + RANGE_LABEL[data.range] + '">' +
-    grid + band + mean + xlab + "</svg>";
+    grid + band + mean + marks + xlab + "</svg>";
 }
 function barsSvg(daily) {
   const d = (daily || []).slice(-30);
@@ -407,8 +428,10 @@ function barsSvg(daily) {
     const gustH = Math.max(2, ((toUnit(p.gust) || 0) / max) * 100);
     const avgPct = p.gust > 0 ? Math.min(100, (p.avg / p.gust) * 100) : 0;
     const day = (i % stride === 0 || i === d.length - 1) ? '<span class="day">' + fmtDay(p.t) + "</span>" : "";
-    return '<div class="col" title="' + fmtDay(p.t) + ": avg " + speed(p.avg) + " / gust " + speed(p.gust) + " " + unitLbl() + '">' +
-      '<div class="b2" style="height:' + gustH + '%"><div class="avg" style="height:' + avgPct + '%"></div></div>' + day + "</div>";
+    const flag = p.flagged > 0 ? " · " + p.flagged + " flagged gust omitted" : "";
+    const outline = p.flagged > 0 ? "outline:1px solid #ffb020;outline-offset:1px;" : "";
+    return '<div class="col" title="' + fmtDay(p.t) + ": avg " + speed(p.avg) + " / gust " + speed(p.gust) + " " + unitLbl() + flag + '">' +
+      '<div class="b2" style="height:' + gustH + '%;' + outline + '"><div class="avg" style="height:' + avgPct + '%"></div></div>' + day + "</div>";
   }).join("") + "</div>";
 }
 function histHtml(dist) {
@@ -440,10 +463,12 @@ function renderArchive(data) {
   const warns = [];
   if (data.tags && data.tags.length > 1) warns.push("⚠ Range spans " + data.tags.length + " calibration tags (" + data.tags.join(", ") + ") — speeds are on different scales.");
   if (s.sensor_faults) warns.push("⚠ " + s.sensor_faults + " window(s) excluded as sensor faults (line held low).");
+  if (s.flag_n) warns.push("⚠ " + s.flag_n + " window(s) flagged as gust artefacts (pulse chatter); their gusts are omitted from the charts.");
   showBanner($("arch-banner"), "stale", warns.join("  "));
 
   $("chart").innerHTML = seriesSvg(data);
-  $("chart-cap").textContent = RANGE_LABEL[data.range] + " · " + (data.bucket >= 86400 ? "daily" : data.bucket >= 3600 ? (data.bucket / 3600) + "-hourly" : "hourly") + " buckets · band is lull–gust.";
+  $("chart-cap").textContent = RANGE_LABEL[data.range] + " · " + (data.bucket >= 86400 ? "daily" : data.bucket >= 3600 ? (data.bucket / 3600) + "-hourly" : "hourly") + " buckets · band is lull–gust." +
+    (s.flag_n ? " Open markers: buckets with a flagged window (gust omitted)." : "");
   $("daily").innerHTML = barsSvg(data.daily);
   $("hist").innerHTML = histHtml(data.distribution);
   $("hist-cap").textContent = s.n
@@ -452,9 +477,10 @@ function renderArchive(data) {
 
   const rows = (data.recent || []).slice(0, 20);
   $("table").innerHTML = rows.length
-    ? '<table><thead><tr><th>Time</th><th>Seq</th><th>Avg</th><th>Gust</th><th>Lull</th><th>RSSI</th></tr></thead><tbody>' +
+    ? '<table><thead><tr><th>Time</th><th>Seq</th><th>Avg</th><th>Gust</th><th>Lull</th><th>RSSI</th><th>QC</th></tr></thead><tbody>' +
       rows.map((r) => "<tr><td>" + fmtFull(r.received_ts) + "</td><td>" + r.seq + "</td><td>" + speed(r.wind_avg) + "</td><td>" +
-        speed(r.wind_gust) + "</td><td>" + speed(r.wind_lull) + "</td><td>" + (r.rssi == null ? "--" : r.rssi) + "</td></tr>").join("") +
+        speed(r.wind_gust) + "</td><td>" + speed(r.wind_lull) + "</td><td>" + (r.rssi == null ? "--" : r.rssi) + "</td><td>" +
+        (r.qc_gust_suspect ? '<span class="flag-bad" title="flagged: likely pulse chatter">⚑</span>' : "") + "</td></tr>").join("") +
       "</tbody></table>"
     : '<div class="empty">No readings in this range.</div>';
   $("arch-status").textContent = rows.length ? "Times shown in Kampot time (UTC+7)." : "";

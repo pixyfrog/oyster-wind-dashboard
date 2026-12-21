@@ -102,6 +102,7 @@ async function ingest(request, env, cors) {
       wind_avg: asInt(row.wind_avg),
       wind_gust: asInt(row.wind_gust),
       wind_lull: asInt(row.wind_lull),
+      qc_gust_suspect: row.qc_gust_suspect ? 1 : 0,
       batt_mv: asInt(row.batt_mv),
       flags: asInt(row.flags, 0),
       rssi: asInt(row.rssi),
@@ -115,12 +116,13 @@ async function ingest(request, env, cors) {
       env.DB.prepare(
         `INSERT OR IGNORE INTO readings
            (node_id, seq, received_ts, received_at, ingested_at, calib_tag,
-            window_s, n_sub, wind_avg, wind_gust, wind_lull, batt_mv, flags, rssi, snr)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+            window_s, n_sub, wind_avg, wind_gust, wind_lull, qc_gust_suspect,
+            batt_mv, flags, rssi, snr)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
       ).bind(
         clean.node_id, clean.seq, clean.received_ts, clean.received_at, clean.ingested_at, clean.calib_tag,
-        clean.window_s, clean.n_sub, clean.wind_avg, clean.wind_gust, clean.wind_lull, clean.batt_mv,
-        clean.flags, clean.rssi, clean.snr
+        clean.window_s, clean.n_sub, clean.wind_avg, clean.wind_gust, clean.wind_lull, clean.qc_gust_suspect,
+        clean.batt_mv, clean.flags, clean.rssi, clean.snr
       )
     );
 
@@ -214,7 +216,7 @@ async function latest(env, cors) {
       await env.DB
         .prepare(
           `SELECT received_ts, received_at, seq, wind_avg, wind_gust, wind_lull,
-                  window_s, n_sub, batt_mv, flags, rssi, snr
+                  window_s, n_sub, batt_mv, flags, qc_gust_suspect, rssi, snr
              FROM readings ORDER BY received_ts DESC LIMIT 24`
         )
         .all()
@@ -279,10 +281,11 @@ async function archive(url, env, cors) {
       `SELECT COUNT(*) AS n, MIN(received_ts) AS first_ts, MAX(received_ts) AS last_ts,
               SUM(CASE WHEN (flags & 1) = 1 THEN 1 ELSE 0 END) AS valid_n,
               AVG(CASE WHEN (flags & 1) = 1 THEN wind_avg END) AS avg,
-              MAX(CASE WHEN (flags & 1) = 1 THEN wind_gust END) AS peak_gust,
+              MAX(CASE WHEN (flags & 1) = 1 AND qc_gust_suspect = 0 THEN wind_gust END) AS peak_gust,
               AVG(CASE WHEN (flags & 1) = 1 THEN wind_lull END) AS avg_lull,
               SUM(CASE WHEN (flags & 8) != 0 THEN 1 ELSE 0 END) AS calm_n,
-              SUM(CASE WHEN (flags & 1) = 0 THEN 1 ELSE 0 END) AS sensor_faults
+              SUM(CASE WHEN (flags & 1) = 0 THEN 1 ELSE 0 END) AS sensor_faults,
+              SUM(CASE WHEN qc_gust_suspect = 1 THEN 1 ELSE 0 END) AS flag_n
          FROM readings WHERE received_ts >= ? AND received_ts <= ?`
     )
     .bind(from, now)
@@ -291,7 +294,7 @@ async function archive(url, env, cors) {
   const peak = await env.DB
     .prepare(
       `SELECT received_ts, wind_gust FROM readings
-         WHERE ${valid} ORDER BY wind_gust DESC LIMIT 1`
+         WHERE ${valid} AND qc_gust_suspect = 0 ORDER BY wind_gust DESC LIMIT 1`
     )
     .bind(from, now)
     .first();
@@ -306,12 +309,18 @@ async function archive(url, env, cors) {
   const window_s = winRow?.window_s || 600;
 
   // Series buckets are aligned to local time: (t + tz) floored to the bucket,
-  // then shifted back, so a "day" starts at local midnight.
+  // then shifted back, so a "day" starts at local midnight. A flagged window's
+  // gust is dropped from the bucket's max (and from the daily max below), so a
+  // suspect gust cannot stretch the chart's Y-axis; the average is kept, and
+  // `flagged` counts the omitted windows so the page can mark the bucket.
   const series = (
     await env.DB
       .prepare(
         `SELECT (CAST((received_ts + ?) / ? AS INTEGER) * ?) - ? AS t,
-                COUNT(*) AS n, AVG(wind_avg) AS avg, MAX(wind_gust) AS gust, MIN(wind_lull) AS lull
+                COUNT(*) AS n, AVG(wind_avg) AS avg,
+                MAX(CASE WHEN qc_gust_suspect = 1 THEN NULL ELSE wind_gust END) AS gust,
+                MIN(wind_lull) AS lull,
+                SUM(CASE WHEN qc_gust_suspect = 1 THEN 1 ELSE 0 END) AS flagged
            FROM readings WHERE ${valid} GROUP BY t ORDER BY t`
       )
       .bind(tz, r.bucket, r.bucket, tz, from, now)
@@ -322,7 +331,10 @@ async function archive(url, env, cors) {
     await env.DB
       .prepare(
         `SELECT (CAST((received_ts + ?) / 86400 AS INTEGER) * 86400) - ? AS t,
-                COUNT(*) AS n, AVG(wind_avg) AS avg, MAX(wind_gust) AS gust, MIN(wind_lull) AS lull
+                COUNT(*) AS n, AVG(wind_avg) AS avg,
+                MAX(CASE WHEN qc_gust_suspect = 1 THEN NULL ELSE wind_gust END) AS gust,
+                MIN(wind_lull) AS lull,
+                SUM(CASE WHEN qc_gust_suspect = 1 THEN 1 ELSE 0 END) AS flagged
            FROM readings WHERE ${valid} GROUP BY t ORDER BY t`
       )
       .bind(tz, tz, from, now)
@@ -358,7 +370,7 @@ async function archive(url, env, cors) {
     await env.DB
       .prepare(
         `SELECT received_at, received_ts, seq, wind_avg, wind_gust, wind_lull,
-                window_s, n_sub, flags, rssi, snr
+                window_s, n_sub, flags, qc_gust_suspect, rssi, snr
            FROM readings WHERE received_ts >= ? AND received_ts <= ?
            ORDER BY received_ts DESC LIMIT 50`
       )
@@ -394,6 +406,7 @@ async function archive(url, env, cors) {
         avg_lull: summaryRow?.avg_lull ?? null,
         calm_n: summaryRow?.calm_n ?? 0,
         sensor_faults: summaryRow?.sensor_faults ?? 0,
+        flag_n: summaryRow?.flag_n ?? 0,
         coverage_pct,
       },
       tags,
