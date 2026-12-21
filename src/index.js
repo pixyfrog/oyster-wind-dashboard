@@ -102,6 +102,9 @@ async function ingest(request, env, cors) {
       wind_avg: asInt(row.wind_avg),
       wind_gust: asInt(row.wind_gust),
       wind_lull: asInt(row.wind_lull),
+      wind_avg_raw: asInt(row.wind_avg_raw),
+      wind_gust_raw: asInt(row.wind_gust_raw),
+      wind_lull_raw: asInt(row.wind_lull_raw),
       qc_gust_suspect: row.qc_gust_suspect ? 1 : 0,
       batt_mv: asInt(row.batt_mv),
       flags: asInt(row.flags, 0),
@@ -116,12 +119,14 @@ async function ingest(request, env, cors) {
       env.DB.prepare(
         `INSERT OR IGNORE INTO readings
            (node_id, seq, received_ts, received_at, ingested_at, calib_tag,
-            window_s, n_sub, wind_avg, wind_gust, wind_lull, qc_gust_suspect,
+            window_s, n_sub, wind_avg, wind_gust, wind_lull,
+            wind_avg_raw, wind_gust_raw, wind_lull_raw, qc_gust_suspect,
             batt_mv, flags, rssi, snr)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
       ).bind(
         clean.node_id, clean.seq, clean.received_ts, clean.received_at, clean.ingested_at, clean.calib_tag,
-        clean.window_s, clean.n_sub, clean.wind_avg, clean.wind_gust, clean.wind_lull, clean.qc_gust_suspect,
+        clean.window_s, clean.n_sub, clean.wind_avg, clean.wind_gust, clean.wind_lull,
+        clean.wind_avg_raw, clean.wind_gust_raw, clean.wind_lull_raw, clean.qc_gust_suspect,
         clean.batt_mv, clean.flags, clean.rssi, clean.snr
       )
     );
@@ -433,6 +438,7 @@ async function exportCsv(url, env, cors) {
   const { results } = await env.DB
     .prepare(
       `SELECT received_at, received_ts, seq, wind_avg, wind_gust, wind_lull,
+              wind_avg_raw, wind_gust_raw, wind_lull_raw,
               window_s, n_sub, flags, rssi, snr, calib_tag
          FROM readings WHERE received_ts >= ? AND received_ts <= ?
          ORDER BY received_ts ASC LIMIT 50000`
@@ -443,6 +449,7 @@ async function exportCsv(url, env, cors) {
   const cols = [
     "received_at", "received_ts", "seq",
     "wind_avg_ms", "wind_gust_ms", "wind_lull_ms",
+    "wind_avg_raw_ms", "wind_gust_raw_ms", "wind_lull_raw_ms",
     "window_s", "n_sub", "flags", "rssi", "snr", "calib_tag",
   ];
   const rows = results.map((x) => [
@@ -450,6 +457,9 @@ async function exportCsv(url, env, cors) {
     x.wind_avg == null ? "" : (x.wind_avg / 10).toFixed(1),
     x.wind_gust == null ? "" : (x.wind_gust / 10).toFixed(1),
     x.wind_lull == null ? "" : (x.wind_lull / 10).toFixed(1),
+    x.wind_avg_raw == null ? "" : (x.wind_avg_raw / 10).toFixed(1),
+    x.wind_gust_raw == null ? "" : (x.wind_gust_raw / 10).toFixed(1),
+    x.wind_lull_raw == null ? "" : (x.wind_lull_raw / 10).toFixed(1),
     x.window_s, x.n_sub, x.flags, x.rssi, x.snr, x.calib_tag,
   ]);
   const csv = [cols, ...rows].map((row) => row.map(csvCell).join(",")).join("\n") + "\n";
