@@ -286,7 +286,7 @@ async function archive(url, env, cors) {
       `SELECT COUNT(*) AS n, MIN(received_ts) AS first_ts, MAX(received_ts) AS last_ts,
               SUM(CASE WHEN (flags & 1) = 1 THEN 1 ELSE 0 END) AS valid_n,
               AVG(CASE WHEN (flags & 1) = 1 THEN wind_avg END) AS avg,
-              MAX(CASE WHEN (flags & 1) = 1 AND qc_gust_suspect = 0 THEN wind_gust END) AS peak_gust,
+              MAX(CASE WHEN (flags & 1) = 1 AND COALESCE(qc_gust_suspect, 0) = 0 THEN wind_gust END) AS peak_gust,
               AVG(CASE WHEN (flags & 1) = 1 THEN wind_lull END) AS avg_lull,
               SUM(CASE WHEN (flags & 8) != 0 THEN 1 ELSE 0 END) AS calm_n,
               SUM(CASE WHEN (flags & 1) = 0 THEN 1 ELSE 0 END) AS sensor_faults,
@@ -298,8 +298,10 @@ async function archive(url, env, cors) {
 
   const peak = await env.DB
     .prepare(
+      // COALESCE: a NULL flag (a row written before the flag existed) is not
+      // flagged, so it still counts toward the peak.
       `SELECT received_ts, wind_gust FROM readings
-         WHERE ${valid} AND qc_gust_suspect = 0 ORDER BY wind_gust DESC LIMIT 1`
+         WHERE ${valid} AND COALESCE(qc_gust_suspect, 0) = 0 ORDER BY wind_gust DESC LIMIT 1`
     )
     .bind(from, now)
     .first();
