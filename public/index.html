@@ -72,13 +72,6 @@
                   font-size:.62rem; color:var(--dim); }
   .hist .b .band { position:absolute; bottom:-1.35rem; left:-3px; right:-3px; text-align:center;
                    font-size:.62rem; color:var(--dim); white-space:nowrap; }
-  .bars { display:flex; gap:.3rem; align-items:flex-end; height:140px; margin:1.6rem 0 1.7rem; }
-  .bars .col { flex:1; height:100%; position:relative; display:flex; align-items:flex-end; }
-  .bars .col .b2 { width:100%; position:relative; background:var(--panel); border-radius:.25rem .25rem 0 0; min-height:2px; }
-  .bars .col .b2 .avg { position:absolute; left:0; right:0; bottom:0; background:var(--accent);
-                        border-radius:.25rem .25rem 0 0; }
-  .bars .col .day { position:absolute; bottom:-1.35rem; left:-3px; right:-3px; text-align:center;
-                    font-size:.62rem; color:var(--dim); white-space:nowrap; }
   h2 { font-size:.95rem; font-weight:600; color:var(--dim); margin:1.75rem 0 .25rem; }
 </style>
 </head>
@@ -151,7 +144,7 @@
     <h2>Daily wind</h2>
     <figure>
       <div id="daily"></div>
-      <figcaption>Each bar: daily average (filled) and peak gust (full height), Kampot days.</figcaption>
+      <figcaption>Each bar: daily peak gust (full height) with the daily average as the blue fill, in the selected unit; Kampot days.</figcaption>
     </figure>
 
     <h2>Wind speed distribution</h2>
@@ -422,17 +415,46 @@ function barsSvg(daily) {
   const d = (daily || []).slice(-30);
   if (!d.length) return '<div class="empty">No daily data yet.</div>';
   if (d.length < 2) return '<div class="empty">Not enough days yet — this fills in as the archive grows.</div>';
-  const max = Math.max(...d.map((p) => toUnit(p.gust) || 0), 0.1);
+  const W = 720, H = 240, PL = 40, PR = 10, PT = 12, PB = 26;
+  const yMax = niceCeil(Math.max(...d.map((p) => toUnit(p.gust) || 0), 0.1));
+  const Y = (v) => H - PB - (v / yMax) * (H - PT - PB);
+  const slot = (W - PL - PR) / d.length;
+  const barW = Math.max(2, Math.min(slot * 0.7, 34));
   const stride = Math.ceil(d.length / 8);
-  return '<div class="bars">' + d.map((p, i) => {
-    const gustH = Math.max(2, ((toUnit(p.gust) || 0) / max) * 100);
-    const avgPct = p.gust > 0 ? Math.min(100, (p.avg / p.gust) * 100) : 0;
-    const day = (i % stride === 0 || i === d.length - 1) ? '<span class="day">' + fmtDay(p.t) + "</span>" : "";
-    const flag = p.flagged > 0 ? " · " + p.flagged + " flagged gust omitted" : "";
-    const outline = p.flagged > 0 ? "outline:1px solid #ffb020;outline-offset:1px;" : "";
-    return '<div class="col" title="' + fmtDay(p.t) + ": avg " + speed(p.avg) + " / gust " + speed(p.gust) + " " + unitLbl() + flag + '">' +
-      '<div class="b2" style="height:' + gustH + '%;' + outline + '"><div class="avg" style="height:' + avgPct + '%"></div></div>' + day + "</div>";
-  }).join("") + "</div>";
+
+  // Y scale with the active unit: gridlines, numeric ticks, and a unit label.
+  let grid = '<text class="axis" x="2" y="10" text-anchor="start">' + unitLbl() + "</text>";
+  for (let i = 0; i <= 3; i++) {
+    const v = (yMax / 3) * i, y = Y(v);
+    grid += '<line x1="' + PL + '" x2="' + (W - PR) + '" y1="' + y.toFixed(1) + '" y2="' + y.toFixed(1) + '" stroke="#1e2742"/>' +
+      '<text class="axis" x="' + (PL - 6) + '" y="' + (y + 3).toFixed(1) + '" text-anchor="end">' +
+      (Number.isInteger(v) ? v.toFixed(0) : v.toFixed(1)) + "</text>";
+  }
+
+  // Peak gust is the full-height bar; the daily average is the blue fill.
+  let bars = "", xlab = "";
+  d.forEach((p, i) => {
+    const cx = PL + (i + 0.5) * slot, x = cx - barW / 2;
+    const gust = p.gust == null ? null : toUnit(p.gust);
+    const avg = toUnit(p.avg) || 0;
+    const title = fmtDay(p.t) + ": avg " + speed(p.avg) + " / gust " + speed(p.gust) + " " + unitLbl() +
+      (p.flagged > 0 ? " · " + p.flagged + " flagged gust omitted" : "");
+    if (gust != null) {
+      const stroke = p.flagged > 0 ? ' stroke="#ffb020" stroke-width="1"' : "";
+      bars += '<rect x="' + x.toFixed(1) + '" y="' + Y(gust).toFixed(1) + '" width="' + barW.toFixed(1) +
+        '" height="' + (Y(0) - Y(gust)).toFixed(1) + '" rx="3" fill="#141a2e"' + stroke + "><title>" + title + "</title></rect>";
+    }
+    if (avg > 0) {
+      bars += '<rect x="' + x.toFixed(1) + '" y="' + Y(avg).toFixed(1) + '" width="' + barW.toFixed(1) +
+        '" height="' + (Y(0) - Y(avg)).toFixed(1) + '" rx="3" fill="#6ea8fe"><title>' + title + "</title></rect>";
+    }
+    if (i % stride === 0 || i === d.length - 1) {
+      xlab += '<text class="axis" x="' + cx.toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle">' + fmtDay(p.t) + "</text>";
+    }
+  });
+
+  return '<svg class="chart" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Daily average and peak gust in ' + unitLbl() + '">' +
+    grid + bars + xlab + "</svg>";
 }
 function histHtml(dist) {
   const e = dist.edges, c = dist.counts;
