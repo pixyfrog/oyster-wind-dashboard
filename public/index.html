@@ -22,20 +22,24 @@
   h1 { font-size:1.1rem; font-weight:600; letter-spacing:.02em; color:var(--fg); margin:0; }
   .tagline { font-size:.78rem; color:var(--dim); margin-top:.1rem; }
   .intro { color:var(--dim); font-size:.9rem; margin:.25rem 0 .75rem; }
-  .controls { display:flex; gap:.5rem; align-items:center; }
+  .controls { display:flex; gap:.75rem; align-items:center; }
   .tab, .chip, .range button {
     background:transparent; border:0; color:var(--dim); font:inherit; cursor:pointer;
     padding:.4rem .8rem; border-radius:.5rem; }
   .tab[aria-selected="true"] { background:var(--panel); color:var(--fg); font-weight:600; }
-  .units button[aria-pressed="true"], .range button[aria-pressed="true"] {
-    background:var(--panel); color:var(--fg); font-weight:600; }
+  .range button[aria-pressed="true"] { background:var(--panel); color:var(--fg); font-weight:600; }
+  /* Unit switch: a small segmented pill, set apart from the tabs on the right. */
+  .units { display:inline-flex; gap:2px; padding:2px; border:1px solid #2a3450;
+           border-radius:999px; background:#0e1424; margin-left:.25rem; }
+  .units button { padding:.28rem .7rem; border-radius:999px; color:var(--dim); font-size:.85rem; }
+  .units button[aria-pressed="true"] { background:var(--accent); color:#0b1020; font-weight:700; }
   .tab:focus-visible, .range button:focus-visible, .units button:focus-visible {
     outline:2px solid var(--accent); outline-offset:2px; }
   .wind { font-size:4.5rem; font-weight:700; line-height:1; font-variant-numeric:tabular-nums; }
   .wind span { font-size:1.4rem; font-weight:400; color:var(--dim); margin-left:.4rem; }
   .trend { font-size:1rem; font-weight:600; margin-left:.6rem; }
   .sub { color:var(--dim); margin-top:.4rem; }
-  #spark { width:100%; height:44px; margin-top:.75rem; display:block; }
+  #spark { width:100%; height:auto; margin-top:.75rem; display:block; }
   .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(8.5rem,1fr)); gap:1rem;
           margin:1.75rem 0 1.25rem; }
   .cell { background:var(--panel); border-radius:.6rem; padding:.8rem 1rem; }
@@ -73,6 +77,36 @@
   .hist .b .band { position:absolute; bottom:-1.35rem; left:-3px; right:-3px; text-align:center;
                    font-size:.62rem; color:var(--dim); white-space:nowrap; }
   h2 { font-size:.95rem; font-weight:600; color:var(--dim); margin:1.75rem 0 .25rem; }
+
+  /* Stats: last-7-days heatmap */
+  .heat-scroll { overflow-x:auto; -webkit-overflow-scrolling:touch; margin-top:.5rem; }
+  table.heat { border-collapse:separate; border-spacing:2px; margin:0; font-size:.72rem; width:auto; }
+  table.heat th, table.heat td { border:0; padding:.28rem .2rem; text-align:center;
+                                 font-variant-numeric:tabular-nums; }
+  table.heat thead th { color:var(--dim); font-weight:500; }
+  table.heat tbody th.rowh { position:sticky; left:0; z-index:1; background:var(--bg);
+                             text-align:left; white-space:nowrap; color:var(--fg);
+                             font-weight:500; padding-right:.5rem; }
+  table.heat td.cell { min-width:1.7rem; color:#fff; border-radius:.25rem; }
+  table.heat td.cell.empty { background:var(--panel); color:var(--dim); }
+  table.heat td.sum { color:var(--fg); font-weight:600; padding-left:.5rem; }
+  table.heat thead th.sum { color:var(--dim); font-weight:500; }
+  .legend { display:flex; flex-wrap:wrap; gap:.15rem .7rem; align-items:center;
+            font-size:.68rem; color:var(--dim); margin-top:.6rem; }
+  .legend span { display:inline-flex; align-items:center; gap:.25rem; }
+  .legend i { width:.8rem; height:.8rem; border-radius:.2rem; display:inline-block; }
+  table.heat thead tr.grp th { color:var(--dim); font-weight:500; padding-bottom:0; }
+  table.heat thead th.spanhrs { text-align:center; letter-spacing:.03em; }
+
+  /* Stats: month calendar */
+  .cal { display:grid; grid-template-columns:repeat(7,1fr); gap:3px; max-width:32rem; margin:.5rem auto 0; }
+  .cal-h { text-align:center; font-size:.68rem; color:var(--dim); padding:.2rem 0; }
+  .cal-c { min-height:2.7rem; border-radius:.3rem; background:var(--panel); position:relative;
+           display:flex; align-items:center; justify-content:center; font-size:.72rem; color:#fff; }
+  .cal-c.blank { background:transparent; }
+  .cal-c.empty { color:var(--dim); }
+  .cal-d { position:absolute; top:.15rem; left:.35rem; font-size:.6rem; opacity:.85; }
+  .cal-v { font-weight:600; font-variant-numeric:tabular-nums; }
 </style>
 </head>
 <body>
@@ -88,7 +122,8 @@
     <div class="controls">
       <div role="tablist" aria-label="Views">
         <button class="tab" role="tab" id="tab-now" aria-controls="panel-now" aria-selected="true">Now</button>
-        <button class="tab" role="tab" id="tab-archive" aria-controls="panel-archive" aria-selected="false" tabindex="-1">Archive</button>
+        <button class="tab" role="tab" id="tab-stats" aria-controls="panel-stats" aria-selected="false" tabindex="-1">Stats</button>
+        <button class="tab" role="tab" id="tab-data" aria-controls="panel-data" aria-selected="false" tabindex="-1">Data</button>
       </div>
       <div class="units" role="group" aria-label="Wind speed units">
         <button class="chip" data-unit="kn" aria-pressed="true">kn</button>
@@ -100,7 +135,7 @@
   <section id="panel-now" role="tabpanel" aria-labelledby="tab-now" tabindex="0">
     <div><span id="wind" class="wind">--</span><span id="trend" class="trend"></span></div>
     <div id="ms" class="sub">&nbsp;</div>
-    <svg id="spark" viewBox="0 0 360 44" preserveAspectRatio="none" aria-hidden="true" hidden></svg>
+    <svg id="spark" viewBox="0 0 360 66" aria-hidden="true" hidden></svg>
     <div id="banner" class="banner" role="status" aria-live="polite"></div>
 
     <dl class="grid">
@@ -120,7 +155,29 @@
     <div id="updated" class="foot">&nbsp;</div>
   </section>
 
-  <section id="panel-archive" role="tabpanel" aria-labelledby="tab-archive" tabindex="0" hidden>
+  <section id="panel-stats" role="tabpanel" aria-labelledby="tab-stats" tabindex="0" hidden>
+    <p class="intro">Kite window 07:00–19:00 (Kampot time). Hourly averages built from the 10-minute windows; the night is left out.</p>
+
+    <h2>Today</h2>
+    <figure>
+      <div id="today-chart"></div>
+      <figcaption id="today-cap"></figcaption>
+    </figure>
+
+    <h2>Last 7 days</h2>
+    <figure>
+      <div id="week"></div>
+      <figcaption id="week-cap"></figcaption>
+    </figure>
+
+    <h2>This month</h2>
+    <figure>
+      <div id="month-chart"></div>
+      <figcaption id="month-cap"></figcaption>
+    </figure>
+  </section>
+
+  <section id="panel-data" role="tabpanel" aria-labelledby="tab-data" tabindex="0" hidden>
     <div class="range" role="group" aria-label="Range">
       <button data-range="24h">24 h</button>
       <button data-range="7d">7 d</button>
@@ -130,7 +187,7 @@
       <button id="csv" class="chip" type="button">Download CSV</button>
     </div>
 
-    <p class="intro">Archive of 10-minute wind summaries. Windows where the sensor line was held low are excluded and counted; calm windows are counted as zero. Times are Kampot (UTC+7).</p>
+    <p class="intro">The full record — 10-minute wind summaries. Windows where the sensor line was held low are excluded and counted; calm windows are counted as zero. Times are Kampot (UTC+7).</p>
 
     <div id="arch-banner" class="banner" role="status"></div>
     <div id="summary" class="cards"></div>
@@ -162,15 +219,20 @@
 <script>
 const API = "";
 const TZ = "Asia/Phnom_Penh";        // Cambodia: fixed +7, no DST
+const TZ_OFFSET = 7 * 3600;
 const MS_TO_KN = 1.943844;
 const POLL_MS = 30000;
+const STATS_MS = 60000;
 const HEARTBEAT_INTERVAL_S = 600;    // must match the receiver's heartbeat interval
 const RANGE_LABEL = { "24h": "last 24 hours", "7d": "last 7 days", "30d": "last 30 days", "all": "all time" };
+const STATS_WINDOW = { start: 7, end: 18 };   // hours inside 07:00–19:00
 
 let unit = localStorage.getItem("oyster-unit") || "kn";
 let nowTimer = null;
+let statsTimer = null;
 let archRange = localStorage.getItem("oyster-range") || "7d";
 let archCache = {};
+let statsCache = null;
 
 const $ = (id) => document.getElementById(id);
 const toUnit = (tenths) => tenths == null ? null : (unit === "kn" ? tenths / 10 * MS_TO_KN : tenths / 10);
@@ -179,8 +241,10 @@ const speed = (tenths) => tenths == null ? "--" : toUnit(tenths).toFixed(1);
 
 const fmtClock = (iso) => new Intl.DateTimeFormat(undefined, { timeZone: TZ, hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
 const fmtDay = (sec) => new Intl.DateTimeFormat(undefined, { timeZone: TZ, month: "short", day: "numeric" }).format(new Date(sec * 1000));
+const fmtDom = (sec) => new Intl.DateTimeFormat(undefined, { timeZone: TZ, day: "numeric" }).format(new Date(sec * 1000));
 const fmtHour = (sec) => new Intl.DateTimeFormat(undefined, { timeZone: TZ, hour: "2-digit", minute: "2-digit" }).format(new Date(sec * 1000));
 const fmtFull = (sec) => new Intl.DateTimeFormat(undefined, { timeZone: TZ, year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(sec * 1000));
+const fmtTick = (v) => Number.isInteger(v) ? v.toFixed(0) : v.toFixed(1);
 
 function ago(sec) {
   if (sec < 90) return Math.round(sec) + " s ago";
@@ -191,30 +255,55 @@ function showBanner(el, kind, text) {
   el.className = kind ? "banner " + kind : "banner";
   el.textContent = text || "";
 }
+function niceCeil(v) {
+  if (v <= 0) return 1;
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  return Math.ceil(v / p) * p;
+}
+// A round-numbered Y axis: a gridline every 5 (doubling to 10, 20… when the
+// range is large so the lines do not crowd), with the top a whole multiple of
+// the step. Returns the step and the axis maximum, in the display unit.
+function axisScale(maxVal) {
+  let step = 5;
+  while (Math.ceil(maxVal / step) > 6) step *= 2;
+  return { step, yMax: Math.max(step, Math.ceil(maxVal / step) * step) };
+}
+function nowHourLocal() {
+  const now = Math.floor(Date.now() / 1000);
+  return Math.floor(((now + TZ_OFFSET) % 86400) / 3600);
+}
 
 // ---- tabs & router ----
+const TABS = ["tab-now", "tab-stats", "tab-data"];
+const TAB_OF = { "tab-now": "now", "tab-stats": "stats", "tab-data": "data" };
 function showTab(tab) {
-  const isArchive = tab === "archive";
-  $("tab-now").setAttribute("aria-selected", String(!isArchive));
-  $("tab-archive").setAttribute("aria-selected", String(isArchive));
-  $("tab-now").tabIndex = isArchive ? -1 : 0;
-  $("tab-archive").tabIndex = isArchive ? 0 : -1;
-  $("panel-now").hidden = isArchive;
-  $("panel-archive").hidden = !isArchive;
-  if (isArchive) { stopNow(); loadArchive(archRange); }
-  else { loadNow(); startNow(); }
+  const active = { now: tab === "now", stats: tab === "stats", data: tab === "data" };
+  for (const id of TABS) {
+    const on = active[TAB_OF[id]];
+    $(id).setAttribute("aria-selected", String(on));
+    $(id).tabIndex = on ? 0 : -1;
+  }
+  $("panel-now").hidden = !active.now;
+  $("panel-stats").hidden = !active.stats;
+  $("panel-data").hidden = !active.data;
+  if (active.now) { loadNow(); startNow(); } else stopNow();
+  if (active.stats) { loadStats(); startStats(); } else stopStats();
+  if (active.data) loadArchive(archRange);
 }
 function route() {
-  const tab = (location.hash.replace("#", "") === "archive") ? "archive" : "now";
-  showTab(tab);
+  const h = location.hash.replace("#", "");
+  showTab(h === "data" ? "data" : h === "stats" ? "stats" : "now");
 }
-$("tab-now").addEventListener("click", () => { location.hash = "#now"; });
-$("tab-archive").addEventListener("click", () => { location.hash = "#archive"; });
-for (const [id, other] of [["tab-now", "tab-archive"], ["tab-archive", "tab-now"]]) {
+TABS.forEach((id, idx) => {
+  $(id).addEventListener("click", () => { location.hash = "#" + TAB_OF[id]; });
   $(id).addEventListener("keydown", (e) => {
-    if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); $(other).click(); }
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      e.preventDefault();
+      const dir = e.key === "ArrowRight" ? 1 : -1;
+      $(TABS[(idx + dir + TABS.length) % TABS.length]).click();
+    }
   });
-}
+});
 addEventListener("hashchange", route);
 
 // ---- units ----
@@ -223,7 +312,8 @@ function setUnit(u) {
   localStorage.setItem("oyster-unit", u);
   document.querySelectorAll(".units button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.unit === u)));
   if (!$("panel-now").hidden) loadNow();
-  if (!$("panel-archive").hidden && archCache[archRange]) renderArchive(archCache[archRange]);
+  if (!$("panel-stats").hidden && statsCache) renderStats(statsCache);
+  if (!$("panel-data").hidden && archCache[archRange]) renderArchive(archCache[archRange]);
 }
 document.querySelectorAll(".units button").forEach((b) => b.addEventListener("click", () => setUnit(b.dataset.unit)));
 
@@ -276,18 +366,30 @@ function flagsHtml(f) {
   if (boot) html += " &nbsp; boot: " + boot;
   return html;
 }
+// Line chart of the last 24 windows, with a scale and unit on the right.
 function renderSpark(recent) {
   const el = $("spark");
   const pts = (recent || []).slice().reverse().filter((r) => r.wind_avg != null);
   if (pts.length < 2) { el.hidden = true; return; }
-  const W = 360, H = 44, P = 4;
-  const max = Math.max(...pts.map((p) => toUnit(p.wind_avg)), 0.1);
-  const x = (i) => P + (i / (pts.length - 1)) * (W - 2 * P);
-  const y = (v) => H - P - (v / max) * (H - 2 * P);
+  const W = 360, H = 66, PL = 6, PR = 30, PT = 22, PB = 10;
+  const yMax = niceCeil(Math.max(...pts.map((p) => toUnit(p.wind_avg)), 0.1));
+  const x = (i) => PL + (i / (pts.length - 1)) * (W - PL - PR);
+  const y = (v) => H - PB - (v / yMax) * (H - PT - PB);
   const d = pts.map((p, i) => (i ? "L" : "M") + x(i).toFixed(1) + " " + y(toUnit(p.wind_avg)).toFixed(1)).join(" ");
   const last = pts.length - 1;
+
+  // Right-hand scale: 0, half and full, plus the unit.
+  let axis = "";
+  for (const v of [0, yMax / 2, yMax]) {
+    const yy = y(v).toFixed(1);
+    axis += '<line x1="' + PL + '" x2="' + (W - PR) + '" y1="' + yy + '" y2="' + yy + '" stroke="#1e2742"/>' +
+      '<text class="axis" x="' + (W - PR + 4) + '" y="' + (y(v) + 3).toFixed(1) + '" text-anchor="start">' + fmtTick(v) + "</text>";
+  }
+  axis += '<text class="axis" x="' + (W - PR + 4) + '" y="11" text-anchor="start">' + unitLbl() + "</text>";
+
   el.hidden = false;
-  el.innerHTML = '<path d="' + d + '" fill="none" stroke="#6ea8fe" stroke-width="2"/>' +
+  el.innerHTML = axis +
+    '<path d="' + d + '" fill="none" stroke="#6ea8fe" stroke-width="2"/>' +
     '<circle cx="' + x(last).toFixed(1) + '" cy="' + y(toUnit(pts[last].wind_avg)).toFixed(1) + '" r="2.5" fill="#6ea8fe"/>';
 }
 function renderNow(data) {
@@ -343,6 +445,170 @@ async function loadNow() {
 function startNow() { stopNow(); nowTimer = setInterval(loadNow, POLL_MS); }
 function stopNow() { if (nowTimer) { clearInterval(nowTimer); nowTimer = null; } }
 
+// ---- Stats tab ----
+// Colour by wind speed in knots, in windguru-style bands (a mid-blue for light,
+// through green and yellow to red for strong). Bands are always knots, whatever
+// the display unit, so the colours read the same on both.
+const SPEED_BANDS = [
+  [5, "#1b3a5b"], [10, "#245f9e"], [15, "#2f9e6f"], [20, "#b9c020"],
+  [25, "#e08a1e"], [30, "#d23b2f"], [35, "#a02450"], [Infinity, "#6b1f7a"],
+];
+function speedColor(tenths) {
+  if (tenths == null) return null;
+  const kn = (tenths / 10) * MS_TO_KN;
+  for (const [hi, col] of SPEED_BANDS) if (kn < hi) return col;
+  return SPEED_BANDS[SPEED_BANDS.length - 1][1];
+}
+// Today: one bar per hour, 07:00–19:00, filling left to right as the day runs.
+// Each bar is the hourly average; a thin vertical whisker with a dot at each end
+// rises to the hour's peak gust (a range indicator, like an error bar, not a
+// second series). Hours still to come draw nothing; the current hour is faded.
+function todayBarsSvg(today) {
+  const hours = (today && today.hours) || [];
+  const W = 360, H = 160, PL = 30, PR = 8, PT = 16, PB = 24;
+  const cur = nowHourLocal();
+  const top = (h) => Math.max(toUnit(h.avg) || 0, toUnit(h.gust) || 0);
+  const { step, yMax } = axisScale(Math.max(...hours.map(top), 0.1));
+  const Y = (v) => H - PB - (v / yMax) * (H - PT - PB);
+  const n = hours.length || 1;
+  const slot = (W - PL - PR) / n;
+  const barW = Math.min(slot * 0.6, 34);
+
+  let grid = '<text class="axis" x="2" y="10" text-anchor="start">' + unitLbl() + "</text>";
+  for (let i = 0; i <= Math.round(yMax / step); i++) {
+    const v = i * step, yy = Y(v).toFixed(1);
+    grid += '<line x1="' + PL + '" x2="' + (W - PR) + '" y1="' + yy + '" y2="' + yy + '" stroke="#1e2742"/>' +
+      '<text class="axis" x="' + (PL - 5) + '" y="' + (Y(v) + 3).toFixed(1) + '" text-anchor="end">' + fmtTick(v) + "</text>";
+  }
+
+  let bars = "", xlab = "";
+  hours.forEach((h, i) => {
+    const cx = PL + (i + 0.5) * slot;
+    if (h.avg != null && h.hour <= cur) {
+      const v = toUnit(h.avg);
+      const fade = h.hour === cur ? ' opacity="0.5"' : "";
+      const tip = String(h.hour).padStart(2, "0") + ":00 · avg " + speed(h.avg) + " " + unitLbl() +
+        (h.gust != null ? " · gust " + speed(h.gust) : "");
+      bars += '<rect x="' + (cx - barW / 2).toFixed(1) + '" y="' + Y(v).toFixed(1) + '" width="' + barW.toFixed(1) +
+        '" height="' + (Y(0) - Y(v)).toFixed(1) + '" rx="3" fill="' + speedColor(h.avg) + '"' + fade + "><title>" + tip + "</title></rect>";
+      const g = toUnit(h.gust);
+      const lo = h.lull != null ? toUnit(h.lull) : v;
+      if (g != null && g > lo) {
+        const x = cx.toFixed(1);
+        bars += '<line x1="' + x + '" x2="' + x + '" y1="' + Y(g).toFixed(1) + '" y2="' + Y(lo).toFixed(1) +
+          '" stroke="#e8ecf5" stroke-width="1.5"' + fade + "/>" +
+          '<circle cx="' + x + '" cy="' + Y(g).toFixed(1) + '" r="2.2" fill="#e8ecf5"' + fade + "/>" +
+          '<circle cx="' + x + '" cy="' + Y(lo).toFixed(1) + '" r="1.8" fill="#0b1020" stroke="#e8ecf5" stroke-width="1"' + fade + "/>";
+      }
+    }
+    if (h.hour % 2 === 1) {
+      xlab += '<text class="axis" x="' + cx.toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle">' + String(h.hour).padStart(2, "0") + "</text>";
+    }
+  });
+  xlab += '<text class="axis" x="' + (PL + n * slot).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle">19</text>';
+
+  return '<svg class="chart" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Today hourly average and peak gust in ' + unitLbl() + '">' +
+    grid + bars + xlab + "</svg>";
+}
+function legendHtml() {
+  return SPEED_BANDS.map(([hi, col], i) => {
+    const lo = i === 0 ? 0 : SPEED_BANDS[i - 1][0];
+    return '<span><i style="background:' + col + '"></i>' + (hi === Infinity ? lo + "+" : lo + "–" + hi) + "</span>";
+  }).join("");
+}
+// Last 7 days: days as rows, hours 07–18 as coloured columns, plus a day average
+// and a day peak gust. Scrolls sideways on a phone; the date column stays put.
+function weekHtml(data) {
+  const days = data.week || [];
+  const hrs = [];
+  for (let h = STATS_WINDOW.start; h <= STATS_WINDOW.end; h++) hrs.push(h);
+
+  const head =
+    '<tr class="grp"><th class="rowh"></th>' +
+      '<th class="spanhrs" colspan="' + hrs.length + '">hour of day (07:00–19:00)</th>' +
+      '<th class="sum" colspan="2">day</th></tr>' +
+    '<tr><th class="rowh"></th>' +
+      hrs.map((h) => "<th>" + String(h).padStart(2, "0") + "</th>").join("") +
+      '<th class="sum">avg</th><th class="sum">gust</th></tr>';
+
+  const body = days.map((d) => {
+    const cells = hrs.map((h) => {
+      const c = (d.hours || []).find((x) => x.hour === h);
+      if (!c || c.avg == null) return '<td class="cell empty">·</td>';
+      const tip = String(h).padStart(2, "0") + ":00 · avg " + speed(c.avg) + " " + unitLbl() +
+        (c.gust != null ? " · gust " + speed(c.gust) : "");
+      return '<td class="cell" style="background:' + speedColor(c.avg) + '" title="' + tip + '">' +
+        toUnit(c.avg).toFixed(0) + "</td>";
+    }).join("");
+    return '<tr><th class="rowh">' + fmtDay(d.day_ts) + "</th>" + cells +
+      '<td class="sum">' + speed(d.day_avg) + "</td><td class=\"sum\">" + speed(d.day_gust) + "</td></tr>";
+  }).join("");
+
+  return '<div class="heat-scroll"><table class="heat"><thead>' + head + "</thead><tbody>" + body + "</tbody></table></div>" +
+    '<div class="legend"><span>colour = knots:</span>' + legendHtml() + "</div>";
+}
+// This month as a calendar grid: one square per day, columns = weekdays
+// (Mon–Sun), rows = weeks. Colour = the day's average over the kite window.
+function monthHtml(month) {
+  const days = (month && month.days) || [];
+  const first = month && month.first_ts;
+  if (!first || !days.length) return '<div class="empty">No data for this month.</div>';
+
+  const dow = new Date((first + TZ_OFFSET) * 1000).getUTCDay(); // 0 = Sunday
+  const lead = (dow + 6) % 7;                                  // shift so Monday = 0
+  const names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+  let cells = names.map((n) => '<div class="cal-h">' + n + "</div>").join("");
+  for (let i = 0; i < lead; i++) cells += '<div class="cal-c blank"></div>';
+  for (const d of days) {
+    const dom = fmtDom(d.day_ts);
+    if (d.day_avg == null) {
+      cells += '<div class="cal-c empty"><span class="cal-d">' + dom + "</span></div>";
+    } else {
+      const tip = fmtDay(d.day_ts) + " · avg " + speed(d.day_avg) + " " + unitLbl();
+      cells += '<div class="cal-c" style="background:' + speedColor(d.day_avg) + '" title="' + tip + '">' +
+        '<span class="cal-d">' + dom + '</span><span class="cal-v">' + toUnit(d.day_avg).toFixed(0) + "</span></div>";
+    }
+  }
+  return '<div class="cal">' + cells + "</div>" +
+    '<div class="legend"><span>colour = knots:</span>' + legendHtml() + "</div>";
+}
+function renderStats(data) {
+  statsCache = data;
+  const t = data.today || { hours: [] };
+  $("today-chart").innerHTML = todayBarsSvg(t);
+  const cur = nowHourLocal();
+  const hasToday = (t.hours || []).some((h) => h.avg != null);
+  $("today-cap").textContent = hasToday
+    ? "Bar: hourly average. Whisker: lull (bottom dot) to peak gust (top dot), 07:00–19:00 Kampot. Bars fill left to right; the current hour is faded."
+    : (cur < STATS_WINDOW.start ? "Window opens at 07:00." : "No data in today's window yet.");
+
+  $("week").innerHTML = weekHtml(data);
+  const wd = (data.week || []).filter((d) => d.n > 0).length;
+  $("week-cap").textContent = wd
+    ? "Last 7 days · hourly average in the kite window, with each day's average and peak gust. Colour = knots."
+    : "No data in the last 7 days' windows yet.";
+
+  $("month-chart").innerHTML = monthHtml(data.month);
+  const md = ((data.month && data.month.days) || []).filter((d) => d.day_avg != null).length;
+  $("month-cap").textContent = md
+    ? "Calendar month · each square is a day (columns Mon–Sun), coloured by the daily average in the kite window."
+    : "No daily data yet this month.";
+}
+async function loadStats() {
+  try {
+    const res = await fetch(API + "/stats", { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    renderStats(await res.json());
+  } catch (err) {
+    $("today-chart").innerHTML = "";
+    $("week").innerHTML = '<div class="empty">Cannot load stats: ' + err.message + "</div>";
+    $("month-chart").innerHTML = "";
+  }
+}
+function startStats() { stopStats(); statsTimer = setInterval(loadStats, STATS_MS); }
+function stopStats() { if (statsTimer) { clearInterval(statsTimer); statsTimer = null; } }
+
 // ---- Archive tab ----
 function segs(s, bucket) {
   const out = []; let cur = [];
@@ -352,11 +618,6 @@ function segs(s, bucket) {
   }
   if (cur.length) out.push(cur);
   return out;
-}
-function niceCeil(v) {
-  if (v <= 0) return 1;
-  const p = Math.pow(10, Math.floor(Math.log10(v)));
-  return Math.ceil(v / p) * p;
 }
 function seriesSvg(data) {
   const s = data.series || [];

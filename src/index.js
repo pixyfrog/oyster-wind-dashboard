@@ -16,6 +16,7 @@ export default {
     if (url.pathname === "/latest" && request.method === "GET") return await latest(env, cors);
     if (url.pathname === "/readings" && request.method === "GET") return await readings(url, env, cors);
     if (url.pathname === "/archive" && request.method === "GET") return await archive(url, env, cors);
+    if (url.pathname === "/stats" && request.method === "GET") return await stats(url, env, cors);
     if (url.pathname === "/export" && request.method === "GET") return await exportCsv(url, env, cors);
     return json({ error: "not found" }, 404, cors);
   },
@@ -421,6 +422,132 @@ async function archive(url, env, cors) {
       daily,
       distribution: { edges: HIST_EDGES, counts },
       recent,
+    },
+    200,
+    cors
+  );
+}
+
+// Kite-window statistics for the Stats tab: hourly aggregates restricted to the
+// useful 07:00–19:00 local window, so the night is never shown. `today` builds up
+// hour by hour; `week` is the last seven local days, each with its hourly profile
+// plus a day average and a day peak gust; `month` is the current calendar month,
+// one entry per day (compact). All aggregation happens in SQL, so the page never
+// sees raw rows.
+//
+// Local time is a fixed UTC+7 (Asia/Phnom_Penh, no DST), so a bucket is just a
+// shifted epoch. D1 binds JS numbers as REAL, so every division and modulo is
+// wrapped in CAST(... AS INTEGER) or the buckets come back as raw timestamps —
+// the same trap that bit the archive's daily buckets.
+const WINDOW_START_H = 7;
+const WINDOW_END_H = 18; // the 18:00–19:00 hour is the last inside the window
+
+async function stats(url, env, cors) {
+  const tzParam = url.searchParams.get("tz");
+  const tz = tzParam === null ? DEFAULT_TZ : asInt(tzParam, DEFAULT_TZ);
+  const now = Math.floor(Date.now() / 1000);
+  const todayStart = Math.floor((now + tz) / 86400) * 86400 - tz; // local midnight, as a UTC epoch
+  const weekStart = todayStart - 6 * 86400;
+
+  // Current local calendar month, laid out as a grid on the page. Shift by tz so
+  // the UTC getters read the local date.
+  const localNow = new Date((now + tz) * 1000);
+  const year = localNow.getUTCFullYear();
+  const monthIdx = localNow.getUTCMonth();
+  const monthFirstTs = Math.floor(Date.UTC(year, monthIdx, 1) / 1000) - tz; // local 1st, as a UTC epoch
+  const daysInMonth = new Date(Date.UTC(year, monthIdx + 1, 0)).getUTCDate();
+
+  const hourExpr = "CAST((CAST(received_ts + ? AS INTEGER) % 86400) / 3600 AS INTEGER)";
+  const dayExpr = "(CAST((received_ts + ?) / 86400 AS INTEGER) * 86400) - ?";
+  const gustExpr = "MAX(CASE WHEN COALESCE(qc_gust_suspect,0)=0 THEN wind_gust END)";
+  const lullExpr = "MIN(wind_lull)";
+  const inWindow = `${hourExpr} BETWEEN ${WINDOW_START_H} AND ${WINDOW_END_H}`;
+  const valid = "(flags & 1) = 1";
+
+  const todayRows = (
+    await env.DB.prepare(
+      `SELECT ${hourExpr} AS hour, AVG(wind_avg) AS avg, ${gustExpr} AS gust, ${lullExpr} AS lull, COUNT(*) AS n
+         FROM readings
+        WHERE ${valid} AND received_ts >= ? AND received_ts <= ? AND ${inWindow}
+        GROUP BY hour ORDER BY hour`
+    )
+      .bind(tz, todayStart, now, tz)
+      .all()
+  ).results;
+
+  const weekRows = (
+    await env.DB.prepare(
+      `SELECT ${dayExpr} AS day, ${hourExpr} AS hour,
+              AVG(wind_avg) AS avg, ${gustExpr} AS gust, ${lullExpr} AS lull, COUNT(*) AS n
+         FROM readings
+        WHERE ${valid} AND received_ts >= ? AND received_ts <= ? AND ${inWindow}
+        GROUP BY day, hour ORDER BY day, hour`
+    )
+      .bind(tz, tz, tz, weekStart, now, tz)
+      .all()
+  ).results;
+
+  // Per-day totals over the whole month; the week's day averages are read from
+  // the tail of this same result.
+  const dayRows = (
+    await env.DB.prepare(
+      `SELECT ${dayExpr} AS day, AVG(wind_avg) AS day_avg, ${gustExpr} AS day_gust, COUNT(*) AS n
+         FROM readings
+        WHERE ${valid} AND received_ts >= ? AND received_ts <= ? AND ${inWindow}
+        GROUP BY day ORDER BY day`
+    )
+      .bind(tz, tz, monthFirstTs, now, tz)
+      .all()
+  ).results;
+
+  // Every hour in the window is present in the series, empty ones as null, so the
+  // page can draw a full 07:00–19:00 axis and let the day fill in left to right.
+  const fillHours = (rows) => {
+    const byHour = new Map(rows.map((r) => [r.hour, r]));
+    const out = [];
+    for (let h = WINDOW_START_H; h <= WINDOW_END_H; h++) {
+      const r = byHour.get(h);
+      out.push(r ? { hour: h, avg: r.avg, gust: r.gust, lull: r.lull, n: r.n } : { hour: h, avg: null, gust: null, lull: null, n: 0 });
+    }
+    return out;
+  };
+
+  const cellsByDay = new Map();
+  for (const r of weekRows) {
+    if (!cellsByDay.has(r.day)) cellsByDay.set(r.day, []);
+    cellsByDay.get(r.day).push(r);
+  }
+  const dayByDay = new Map(dayRows.map((r) => [r.day, r]));
+
+  const week = [];
+  for (let d = 0; d < 7; d++) {
+    const day_ts = weekStart + d * 86400;
+    const dr = dayByDay.get(day_ts);
+    week.push({
+      day_ts,
+      hours: fillHours(cellsByDay.get(day_ts) || []),
+      day_avg: dr?.day_avg ?? null,
+      day_gust: dr?.day_gust ?? null,
+      n: dr?.n ?? 0,
+    });
+  }
+
+  const month = [];
+  for (let d = 0; d < daysInMonth; d++) {
+    const day_ts = monthFirstTs + d * 86400;
+    const dr = dayByDay.get(day_ts);
+    month.push({ day_ts, day_avg: dr?.day_avg ?? null, n: dr?.n ?? 0 });
+  }
+
+  return json(
+    {
+      range: "stats",
+      now: new Date().toISOString(),
+      tz,
+      window: { start: WINDOW_START_H, end: WINDOW_END_H + 1 }, // end is exclusive (19:00)
+      today: { day_ts: todayStart, hours: fillHours(todayRows) },
+      week,
+      month: { first_ts: monthFirstTs, days: month },
     },
     200,
     cors
