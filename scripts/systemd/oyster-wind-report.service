@@ -1,0 +1,6 @@
+[Unit]
+Description=Oyster Island daily wind report to WhatsApp (WAHA)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/oyster-wind-report/report.py --chat-id 33651866830-1492233565@g.us

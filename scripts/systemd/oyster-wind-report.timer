@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Oyster Island wind report (18:00 Asia/Phnom_Penh)
+
+[Timer]
+OnCalendar=*-*-* 18:00:00
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
