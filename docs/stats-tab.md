@@ -22,7 +22,7 @@ Optional `?tz=<seconds>` (default `25200`, i.e. UTC+7 Asia/Phnom_Penh, no DST).
   "today": { "day_ts": 1798218000,
              "hours": [ { "hour": 7, "avg": 34.0, "gust": 66, "n": 6 }, … ] },
   "week":  [ { "day_ts": …, "hours": [ … ], "day_avg": 39.2, "day_gust": 98, "n": 72 }, … ],
-  "month": { "first_ts": …, "days": [ { "day_ts": …, "day_avg": 39.2, "n": 72 }, … ] }
+  "month": { "first_ts": …, "days": [ { "day_ts": …, "day_avg": 39.2, "lo": 24, "hi": 55, "n": 72 }, … ] }
 }
 ```
 
@@ -31,8 +31,9 @@ Optional `?tz=<seconds>` (default `25200`, i.e. UTC+7 Asia/Phnom_Penh, no DST).
   and let the day fill in left to right.
 - `avg` is the mean of `wind_avg`; `gust` is `MAX(wind_gust)` excluding
   `qc_gust_suspect = 1`; `lull` is `MIN(wind_lull)`; `day_avg`/`day_gust` are the
-  same over the window. `month.first_ts` is local midnight of the 1st, and `days`
-  is every day of the current calendar month.
+  same over the window. `month.first_ts` is local midnight of the 1st, `days` is
+  every day of the current calendar month, and each day's `lo`/`hi` are the
+  min/max of that day's hourly averages (the bracket on the calendar square).
 - Only `(flags & 1) = 1` windows are counted (sensor faults excluded), matching
   the Archive.
 
@@ -67,7 +68,8 @@ Stats stacks three blocks:
   Scrolls sideways on a phone with a sticky date column; a legend and per-cell
   `title` keep it readable without relying on colour alone.
 - **This month** — a calendar grid: one square per day, columns Mon–Sun, rows
-  weeks, coloured by the daily average over the kite window.
+  weeks. Each square shows `[low, high]`, the range of the day's hourly averages,
+  and is coloured by the day average over the kite window.
 
 The unit toggle (kn / m/s) re-renders Stats from cache; Stats refreshes every
 60 s while visible.

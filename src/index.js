@@ -475,7 +475,9 @@ async function stats(url, env, cors) {
       .all()
   ).results;
 
-  const weekRows = (
+  // Hourly profile over the whole month: the week reads the last seven days from
+  // it, and each calendar day's range is the min/max of its hourly averages.
+  const hourRows = (
     await env.DB.prepare(
       `SELECT ${dayExpr} AS day, ${hourExpr} AS hour,
               AVG(wind_avg) AS avg, ${gustExpr} AS gust, ${lullExpr} AS lull, COUNT(*) AS n
@@ -483,7 +485,7 @@ async function stats(url, env, cors) {
         WHERE ${valid} AND received_ts >= ? AND received_ts <= ? AND ${inWindow}
         GROUP BY day, hour ORDER BY day, hour`
     )
-      .bind(tz, tz, tz, weekStart, now, tz)
+      .bind(tz, tz, tz, monthFirstTs, now, tz)
       .all()
   ).results;
 
@@ -513,7 +515,7 @@ async function stats(url, env, cors) {
   };
 
   const cellsByDay = new Map();
-  for (const r of weekRows) {
+  for (const r of hourRows) {
     if (!cellsByDay.has(r.day)) cellsByDay.set(r.day, []);
     cellsByDay.get(r.day).push(r);
   }
@@ -532,11 +534,20 @@ async function stats(url, env, cors) {
     });
   }
 
+  // Each calendar day carries the range of its hourly averages (`lo`..`hi`) for
+  // the bracket, beside the day average that colours the square.
   const month = [];
   for (let d = 0; d < daysInMonth; d++) {
     const day_ts = monthFirstTs + d * 86400;
     const dr = dayByDay.get(day_ts);
-    month.push({ day_ts, day_avg: dr?.day_avg ?? null, n: dr?.n ?? 0 });
+    const avgs = (cellsByDay.get(day_ts) || []).map((c) => c.avg).filter((x) => x != null);
+    month.push({
+      day_ts,
+      day_avg: dr?.day_avg ?? null,
+      lo: avgs.length ? Math.min(...avgs) : null,
+      hi: avgs.length ? Math.max(...avgs) : null,
+      n: dr?.n ?? 0,
+    });
   }
 
   return json(

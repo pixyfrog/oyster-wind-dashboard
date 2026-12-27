@@ -106,7 +106,8 @@
   .cal-c.blank { background:transparent; }
   .cal-c.empty { color:var(--dim); }
   .cal-d { position:absolute; top:.15rem; left:.35rem; font-size:.6rem; opacity:.85; }
-  .cal-v { font-weight:600; font-variant-numeric:tabular-nums; }
+  .cal-v { font-weight:600; font-variant-numeric:tabular-nums; font-size:.68rem;
+           white-space:nowrap; letter-spacing:-.02em; }
 </style>
 </head>
 <body>
@@ -565,9 +566,14 @@ function monthHtml(month) {
     if (d.day_avg == null) {
       cells += '<div class="cal-c empty"><span class="cal-d">' + dom + "</span></div>";
     } else {
-      const tip = fmtDay(d.day_ts) + " · avg " + speed(d.day_avg) + " " + unitLbl();
+      // The square shows [low, high] — the range of the day's hourly averages —
+      // and is coloured by the day average.
+      const lo = d.lo != null ? toUnit(d.lo).toFixed(0) : "–";
+      const hi = d.hi != null ? toUnit(d.hi).toFixed(0) : "–";
+      const tip = fmtDay(d.day_ts) + " · hourly avg " + lo + "–" + hi + " " + unitLbl() +
+        " · day avg " + speed(d.day_avg);
       cells += '<div class="cal-c" style="background:' + speedColor(d.day_avg) + '" title="' + tip + '">' +
-        '<span class="cal-d">' + dom + '</span><span class="cal-v">' + toUnit(d.day_avg).toFixed(0) + "</span></div>";
+        '<span class="cal-d">' + dom + '</span><span class="cal-v">[' + lo + ", " + hi + "]</span></div>";
     }
   }
   return '<div class="cal">' + cells + "</div>" +
@@ -592,7 +598,7 @@ function renderStats(data) {
   $("month-chart").innerHTML = monthHtml(data.month);
   const md = ((data.month && data.month.days) || []).filter((d) => d.day_avg != null).length;
   $("month-cap").textContent = md
-    ? "Calendar month · each square is a day (columns Mon–Sun), coloured by the daily average in the kite window."
+    ? "Calendar month · each square is a day (columns Mon–Sun). [low, high] is the range of the day's hourly averages; the colour is the day average, in the kite window."
     : "No daily data yet this month.";
 }
 async function loadStats() {
