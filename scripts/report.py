@@ -3,13 +3,15 @@
 
 Runs on hp-jukebox (co-located with the WAHA bridge). It fetches the public
 dashboard's /stats and posts today's kite-window (07:00-19:00) summary to a
-WhatsApp chat as a chart image (default), or as text with --text.
+WhatsApp chat as a chart image (default), or as text with --text. It skips the
+send entirely while the station is silent (the newest reading is older than
+--max-age, default 3600 s), so a broken feed does not post a stale/empty day.
 
 Defaults to Michel's own chat for testing; pass --chat-id (or set OYSTER_CHAT_ID)
 to target the Cambodia Kiteboarding group.
 
 Usage:
-  report.py [--text] [--chat-id ID] [--url URL] [--dry-run] [--save PATH]
+  report.py [--text] [--chat-id ID] [--url URL] [--max-age SECONDS] [--dry-run] [--save PATH]
 """
 import argparse
 import base64
@@ -34,6 +36,7 @@ FONT_BOLD = "/usr/share/fonts/abattis-cantarell-fonts/Cantarell-Bold.otf"
 
 SUBTITLE = "Oyster Island Station Daily Report"
 LINK_LABEL = "Live Dashboard"
+DEFAULT_MAX_AGE = 3600  # seconds; skip the report if the newest reading is older than this
 
 # Windguru-style colour bands (knots), matching the dashboard.
 BANDS = [(5, "#1b3a5b"), (10, "#245f9e"), (15, "#2f9e6f"), (20, "#b9c020"),
@@ -66,6 +69,24 @@ def api_key():
 
 def kn(tenths):
     return None if tenths is None else tenths / 10 * MS_TO_KN
+
+
+def _parse_iso(s):
+    return datetime.fromisoformat(s.replace("Z", "+00:00"))
+
+
+def newest_age(url):
+    """Seconds since the newest reading, from /latest (using the server's clock).
+
+    Returns None when nothing has ever been received. Used to skip the report
+    while the station is silent, rather than post a stale/empty day.
+    """
+    latest = get_json(url.rstrip("/") + "/latest")
+    p = latest.get("latest")
+    if not p or not p.get("received_at"):
+        return None
+    ref = _parse_iso(latest["now"]) if latest.get("now") else datetime.now(timezone.utc)
+    return (ref - _parse_iso(p["received_at"])).total_seconds()
 
 
 def speed_color(avg_tenths):
@@ -228,9 +249,20 @@ def main():
     ap.add_argument("--chat-id", default=os.environ.get("OYSTER_CHAT_ID", SELF))
     ap.add_argument("--url", default=WORKER)
     ap.add_argument("--text", action="store_true", help="send the text summary instead of the chart (default: chart)")
+    ap.add_argument("--max-age", type=int, default=int(os.environ.get("OYSTER_MAX_AGE", DEFAULT_MAX_AGE)),
+                    help="skip sending if the newest reading is older than this many seconds")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--save", help="write the chart PNG to this path (implies building it)")
     args = ap.parse_args()
+
+    # Skip while the station is silent: no data, or nothing fresh enough to report.
+    age = newest_age(args.url)
+    if age is None:
+        print("skip: no readings received yet — not sending")
+        return
+    if age > args.max_age:
+        print(f"skip: newest reading is {age / 60:.0f} min old (> {args.max_age / 60:.0f} min) — station silent, not sending")
+        return
 
     stats = get_json(args.url.rstrip("/") + "/stats")
 

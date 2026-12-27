@@ -1,8 +1,8 @@
 [Unit]
-Description=Daily Oyster Island wind report (18:00 Asia/Phnom_Penh)
+Description=Daily Oyster Island wind report (18:15 Asia/Phnom_Penh)
 
 [Timer]
-OnCalendar=*-*-* 18:00:00
+OnCalendar=*-*-* 18:15:00
 Persistent=true
 AccuracySec=1min
 
