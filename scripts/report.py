@@ -33,7 +33,7 @@ FONT_REG = "/usr/share/fonts/abattis-cantarell-fonts/Cantarell-Regular.otf"
 FONT_BOLD = "/usr/share/fonts/abattis-cantarell-fonts/Cantarell-Bold.otf"
 
 SUBTITLE = "Oyster Island Station Daily Report"
-LINK_LABEL = "Dashboard Access"
+LINK_LABEL = "Live Dashboard"
 
 # Windguru-style colour bands (knots), matching the dashboard.
 BANDS = [(5, "#1b3a5b"), (10, "#245f9e"), (15, "#2f9e6f"), (20, "#b9c020"),
