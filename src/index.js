@@ -456,6 +456,10 @@ async function stats(url, env, cors) {
   const monthIdx = localNow.getUTCMonth();
   const monthFirstTs = Math.floor(Date.UTC(year, monthIdx, 1) / 1000) - tz; // local 1st, as a UTC epoch
   const daysInMonth = new Date(Date.UTC(year, monthIdx + 1, 0)).getUTCDate();
+  // The week reaches back before the 1st for the first six days of a month, so the
+  // shared day/hour queries must start at the earlier of the two bounds or those
+  // days come back empty (the new-year "days in 2026 disappeared" bug).
+  const seriesStart = Math.min(weekStart, monthFirstTs);
 
   const hourExpr = "CAST((CAST(received_ts + ? AS INTEGER) % 86400) / 3600 AS INTEGER)";
   const dayExpr = "(CAST((received_ts + ?) / 86400 AS INTEGER) * 86400) - ?";
@@ -475,8 +479,9 @@ async function stats(url, env, cors) {
       .all()
   ).results;
 
-  // Hourly profile over the whole month: the week reads the last seven days from
-  // it, and each calendar day's range is the min/max of its hourly averages.
+  // Hourly profile from the week start (which can precede the 1st): the week reads
+  // the last seven days from it, and each calendar day's range is the min/max of
+  // its hourly averages.
   const hourRows = (
     await env.DB.prepare(
       `SELECT ${dayExpr} AS day, ${hourExpr} AS hour,
@@ -485,12 +490,12 @@ async function stats(url, env, cors) {
         WHERE ${valid} AND received_ts >= ? AND received_ts <= ? AND ${inWindow}
         GROUP BY day, hour ORDER BY day, hour`
     )
-      .bind(tz, tz, tz, monthFirstTs, now, tz)
+      .bind(tz, tz, tz, seriesStart, now, tz)
       .all()
   ).results;
 
-  // Per-day totals over the whole month; the week's day averages are read from
-  // the tail of this same result.
+  // Per-day totals from the week start; the week's day averages are read from
+  // this same result.
   const dayRows = (
     await env.DB.prepare(
       `SELECT ${dayExpr} AS day, AVG(wind_avg) AS day_avg, ${gustExpr} AS day_gust, COUNT(*) AS n
@@ -498,7 +503,7 @@ async function stats(url, env, cors) {
         WHERE ${valid} AND received_ts >= ? AND received_ts <= ? AND ${inWindow}
         GROUP BY day ORDER BY day`
     )
-      .bind(tz, tz, monthFirstTs, now, tz)
+      .bind(tz, tz, seriesStart, now, tz)
       .all()
   ).results;
 

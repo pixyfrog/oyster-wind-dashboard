@@ -46,8 +46,12 @@ as raw timestamps — the trap that already bit the archive's daily buckets.
 - hour of day: `CAST((CAST(received_ts + ?tz AS INTEGER) % 86400) / 3600 AS INTEGER)`
 - local day:   `(CAST((received_ts + ?tz) / 86400 AS INTEGER) * 86400) - ?tz`
 
-Three grouped queries: today-by-hour, week-by-(day,hour), and per-day totals
-(the last one spans the whole month; the week reads the tail of it).
+Three grouped queries: today-by-hour, week-by-(day,hour), and per-day totals.
+The last two are shared with the month view and start at the **earlier** of the
+week start and the 1st of the month (`min(weekStart, monthFirstTs)`); for the
+first six days of a month the week reaches into the previous month, so bounding
+them at the 1st alone would blank those rows — the new-year "days in 2026
+disappeared" bug.
 
 ## Page
 
